@@ -11,7 +11,7 @@ Thumbs.db
 
 # Java / Maven
 target/
-!.mvn/wrapper/maven-wrapper.jar
+.mvn/wrapper/maven-wrapper.jar
 *.class
 hs_err_pid*
 

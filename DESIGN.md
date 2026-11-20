@@ -51,7 +51,7 @@ Read this section before writing any code.
 | Layer | Choice | Notes |
 |---|---|---|
 | Language (back end) | Java 21 (LTS) | Use records, `var`, and modern switch where they help readability |
-| Framework | Spring Boot 3.x (latest stable) | Spring Web, Spring Data JPA, Spring Security, Validation |
+| Framework | Spring Boot 4.x (latest stable) | Spring Web, Spring Data JPA, Spring Security, Validation |
 | Build | Maven | Use the Maven wrapper (`./mvnw`) |
 | Database | PostgreSQL 16+ | |
 | Migrations | Flyway | `src/main/resources/db/migration` |
