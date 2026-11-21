@@ -1,0 +1,4 @@
+# Local development profile: adds the demo user, chart of accounts and sample entries (DESIGN.md §6.3).
+spring:
+  flyway:
+    locations: classpath:db/migration,classpath:db/seed

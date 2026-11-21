@@ -11,7 +11,7 @@ Prerequisites: JDK 21 and Docker. Maven comes with the project (`./mvnw`).
 ```sh
 docker compose up -d --wait          # PostgreSQL on localhost:5432
 cd backend
-./mvnw spring-boot:run               # API on http://localhost:8080
+./mvnw spring-boot:run "-Dspring-boot.run.profiles=dev"   # API on http://localhost:8080, with demo data
 curl http://localhost:8080/actuator/health
 ```
 

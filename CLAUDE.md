@@ -10,6 +10,7 @@ writing code.** Work one phase (§10) at a time and stop at the end of each phas
 | Start PostgreSQL | `docker compose up -d --wait` |
 | Stop PostgreSQL | `docker compose stop` (`docker compose down -v` also wipes the data) |
 | Run backend | `cd backend; ./mvnw spring-boot:run` → http://localhost:8080/actuator/health |
+| Run backend with demo data | `cd backend; ./mvnw spring-boot:run "-Dspring-boot.run.profiles=dev"` (user `demo` / `demo1234`) |
 | Run backend with a throwaway DB | `cd backend; ./mvnw spring-boot:test-run` (Testcontainers, no Compose needed) |
 | **Full test/check** (used by `;c`) | `cd backend; ./mvnw -B verify` |
 
@@ -32,11 +33,23 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   with defaults that match Compose. `LEDGER_DB_PORT` changes the host port Compose publishes.
 - Hibernate `ddl-auto: validate`: the schema comes only from Flyway migrations in
   `backend/src/main/resources/db/migration`. Never edit a committed migration.
+- Seed data lives in `db/seed` (V5) and loads only under the `dev` profile (`application-dev.yml` adds that Flyway
+  location). New schema migrations go in `db/migration` starting at V6; never reuse V5.
+- DB triggers (V4) raise these SQLSTATEs, for mapping in the service/error layer: unbalanced or < 2 lines → `23514`
+  (constraint `journal_entry_balanced` / `journal_entry_min_lines`, checked at **commit**); UPDATE/DELETE of journal
+  rows → `23000`. R2/R3 CHECKs → `23514`; R7 → `23503`; R8 duplicate reversal → `23505`.
+- Journal rows are immutable, so tests that commit them can't clean up. Use unique account codes/usernames per test
+  rather than relying on an empty database.
 - Integration tests `@Import(TestcontainersConfiguration.class)` to get a real PostgreSQL.
-- Money: `BigDecimal` / `NUMERIC(19,2)` / JSON strings. Never float/double/JS number.
+- Money: `BigDecimal` / JSON strings. Never float/double/JS number. **Deviation from DESIGN.md §6.1:**
+  `journal_line.debit`/`credit` are plain `NUMERIC` with `CHECK (scale(x) = 2 AND x >= 0 AND x < 1e17)`, not
+  `NUMERIC(19,2)`, because a typed column silently rounds `10.005` before any CHECK sees it. More than 2 decimals is
+  rejected, never rounded. Write SQL amounts as `100.00` (not `100`); in Java call `amount.setScale(2)` with **no**
+  rounding mode, so `1500` becomes `1500.00` and `10.005` throws.
 - Conventional commits (`feat:`, `fix:`, `test:`, `docs:`, `chore:`, `refactor:`).
 
 ## Progress
 
 - [x] Phase 0: project setup
-- [ ] Phase 1: database schema
+- [x] Phase 1: database schema
+- [ ] Phase 2: accounts API
