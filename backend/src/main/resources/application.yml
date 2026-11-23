@@ -13,6 +13,11 @@ spring:
     open-in-view: false
   flyway:
     locations: classpath:db/migration
+  data:
+    web:
+      pageable:
+        # ?size= above this is clamped, so one request cannot pull a whole table.
+        max-page-size: 100
 
 management:
   endpoints:

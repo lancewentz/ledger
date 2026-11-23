@@ -46,6 +46,15 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   `NUMERIC(19,2)`, because a typed column silently rounds `10.005` before any CHECK sees it. More than 2 decimals is
   rejected, never rounded. Write SQL amounts as `100.00` (not `100`); in Java call `amount.setScale(2)` with **no**
   rounding mode, so `1500` becomes `1500.00` and `10.005` throws.
+- Errors: throw `NotFoundException` (404), `ConflictException` (409) or `BusinessRuleException` (422) from
+  `common`; `GlobalExceptionHandler` renders them as ProblemDetail with `type`
+  `https://ledger.example/problems/<slug>`. Bean-validation failures are 400 with an `errors` array of
+  `{field, message}`. Unique-violation (23505) that slips past the service becomes 409.
+- Lists return `common.PageResponse` (`content, page, size, totalElements, totalPages`), never Spring's `PageImpl`.
+  Max page size 100. Spring Data 4 moved `PropertyReferenceException` to `org.springframework.data.core`.
+- Money out: `Money.format(amount)` → `"1500.00"` string fields in DTOs.
+- Accounts: a parent must have the same type as its children; `code`/`type` are locked once an account has postings.
+- OpenAPI: springdoc 3.x (`/v3/api-docs`, `/swagger-ui.html`).
 - Conventional commits (`feat:`, `fix:`, `test:`, `docs:`, `chore:`, `refactor:`).
 
 ## Progress
