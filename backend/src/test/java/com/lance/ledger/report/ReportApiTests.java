@@ -1,0 +1,364 @@
+package com.lance.ledger.report;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.hasSize;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.UUID;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+
+import com.lance.ledger.TestcontainersConfiguration;
+import com.lance.ledger.account.AccountType;
+import com.lance.ledger.journal.JournalEntryRequest;
+import com.lance.ledger.journal.JournalLineRequest;
+import com.lance.ledger.journal.JournalService;
+import com.lance.ledger.journal.ReverseRequest;
+
+/**
+ * Phase 4 acceptance (DESIGN.md §10): the trial balance and balance sheet always balance, and reversals net to zero.
+ * The database is shared with other test classes and journal rows are permanent, so global totals include their data
+ * too; per-account assertions only look at this test's own accounts (random code prefix).
+ */
+@Import(TestcontainersConfiguration.class)
+@SpringBootTest
+@AutoConfigureMockMvc
+class ReportApiTests {
+
+	private static final String REPORTS = "/api/v1/reports";
+	private static final String PROBLEMS = "https://ledger.example/problems/";
+
+	@Autowired
+	MockMvc mvc;
+
+	@Autowired
+	JdbcTemplate jdbc;
+
+	@Autowired
+	JournalService journal;
+
+	@Autowired
+	ReportService reports;
+
+	String prefix;
+
+	@BeforeEach
+	void uniquePrefix() {
+		prefix = UUID.randomUUID().toString().substring(0, 8);
+	}
+
+	/** One side of a posted line, kept by the test to compute expected balances independently of the app. */
+	record Posting(LocalDate date, long accountId, BigDecimal debit, BigDecimal credit) {
+	}
+
+	// --- "always balances" -------------------------------------------------------------------------------------------
+
+	@Test
+	void reportsAlwaysBalanceAndMatchIndependentlyComputedBalances() {
+		var random = new Random(20261123);
+		var typeOf = new LinkedHashMap<Long, AccountType>();
+		for (var type : AccountType.values()) {
+			for (int i = 0; i < 2; i++) {
+				typeOf.put(account(type.name().substring(0, 3) + i, type), type);
+			}
+		}
+		var ids = List.copyOf(typeOf.keySet());
+		var postings = new ArrayList<Posting>();
+
+		for (int e = 0; e < 60; e++) {
+			var date = LocalDate.of(2031, 1, 1).plusDays(random.nextInt(365));
+			var lines = randomBalancedLines(random, ids);
+			var posted = journal.post(new JournalEntryRequest(date, "random " + e, null, lines));
+			lines.forEach(l -> postings.add(new Posting(date, l.accountId(), zeroIfNull(l.debit()),
+					zeroIfNull(l.credit()))));
+
+			if (random.nextInt(4) == 0) {
+				var reversalDate = date.plusDays(random.nextInt(60));
+				journal.reverse(posted.id(), new ReverseRequest(reversalDate, null));
+				lines.forEach(l -> postings.add(new Posting(reversalDate, l.accountId(), zeroIfNull(l.credit()),
+						zeroIfNull(l.debit()))));
+			}
+		}
+
+		for (var asOf : List.of(LocalDate.of(2030, 12, 31), LocalDate.of(2031, 3, 31), LocalDate.of(2031, 8, 15),
+				LocalDate.of(2031, 12, 31), LocalDate.of(2032, 12, 31))) {
+			var expected = netDebits(postings, null, asOf);
+
+			var tb = reports.trialBalance(asOf);
+			assertThat(tb.balanced()).as("trial balance as of %s", asOf).isTrue();
+			assertThat(tb.totalDebits()).isEqualTo(tb.totalCredits());
+			var tbRows = new LinkedHashMap<Long, TrialBalanceRow>();
+			tb.accounts().forEach(r -> tbRows.put(r.accountId(), r));
+			for (var id : ids) {
+				var net = expected.getOrDefault(id, BigDecimal.ZERO);
+				if (net.signum() == 0) {
+					assertThat(tbRows).as("zero-balance account %s as of %s", id, asOf).doesNotContainKey(id);
+				}
+				else {
+					var row = tbRows.get(id);
+					assertThat(new BigDecimal(row.debit()).subtract(new BigDecimal(row.credit())))
+						.as("trial balance net for account %s as of %s", id, asOf).isEqualByComparingTo(net);
+				}
+			}
+
+			var bs = reports.balanceSheet(asOf);
+			assertThat(bs.balanced()).as("balance sheet as of %s", asOf).isTrue();
+			assertThat(new BigDecimal(bs.assets().total()))
+				.isEqualByComparingTo(new BigDecimal(bs.totalLiabilitiesAndEquity()));
+			var bsAmounts = amounts(bs.assets(), bs.liabilities(), bs.equity());
+			for (var id : ids) {
+				var type = typeOf.get(id);
+				if (type == AccountType.REVENUE || type == AccountType.EXPENSE) {
+					assertThat(bsAmounts).doesNotContainKey(id);
+					continue;
+				}
+				var normal = type.balance(expected.getOrDefault(id, BigDecimal.ZERO), BigDecimal.ZERO);
+				assertThat(bsAmounts.getOrDefault(id, BigDecimal.ZERO))
+					.as("balance sheet amount for %s account %s as of %s", type, id, asOf)
+					.isEqualByComparingTo(normal);
+			}
+		}
+
+		var from = LocalDate.of(2031, 4, 1);
+		var to = LocalDate.of(2031, 9, 30);
+		var expected = netDebits(postings, from, to);
+		var is = reports.incomeStatement(from, to);
+		var isAmounts = amounts(is.revenue(), is.expenses());
+		assertThat(new BigDecimal(is.revenue().total()).subtract(new BigDecimal(is.expenses().total())))
+			.isEqualByComparingTo(is.netIncome());
+		for (var id : ids) {
+			var type = typeOf.get(id);
+			if (type != AccountType.REVENUE && type != AccountType.EXPENSE) {
+				assertThat(isAmounts).doesNotContainKey(id);
+				continue;
+			}
+			var normal = type.balance(expected.getOrDefault(id, BigDecimal.ZERO), BigDecimal.ZERO);
+			assertThat(isAmounts.getOrDefault(id, BigDecimal.ZERO))
+				.as("income statement amount for %s account %s", type, id).isEqualByComparingTo(normal);
+		}
+	}
+
+	// --- reversals net to zero ---------------------------------------------------------------------------------------
+
+	@Test
+	void reversalNetsBalancesToZeroInEveryReport() throws Exception {
+		long cash = account("1000", AccountType.ASSET);
+		long revenue = account("4000", AccountType.REVENUE);
+		var date = LocalDate.of(2032, 5, 5);
+		var posted = journal.post(new JournalEntryRequest(date, "Sale", null, List.of(
+				line(cash, "250.75", null), line(revenue, null, "250.75"))));
+
+		var tbBefore = reports.trialBalance(date);
+		assertThat(tbBefore.accounts()).extracting(TrialBalanceRow::accountId).contains(cash, revenue);
+		var revenueBefore = amounts(reports.incomeStatement(date, date).revenue());
+		assertThat(revenueBefore.get(revenue)).isEqualByComparingTo("250.75");
+
+		journal.reverse(posted.id(), new ReverseRequest(date.plusDays(1), null));
+
+		var after = date.plusDays(1);
+		var tbAfter = reports.trialBalance(after);
+		assertThat(tbAfter.balanced()).isTrue();
+		assertThat(tbAfter.accounts()).extracting(TrialBalanceRow::accountId).doesNotContain(cash, revenue);
+		assertThat(amounts(reports.balanceSheet(after).assets())).doesNotContainKey(cash);
+		assertThat(amounts(reports.incomeStatement(date, after).revenue())).doesNotContainKey(revenue);
+
+		mvc.perform(get("/api/v1/accounts/" + cash + "/ledger"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.lines", hasSize(2)))
+			.andExpect(jsonPath("$.lines[0].balance").value("250.75"))
+			.andExpect(jsonPath("$.lines[1].balance").value("0.00"))
+			.andExpect(jsonPath("$.closingBalance").value("0.00"));
+	}
+
+	// --- ledger ------------------------------------------------------------------------------------------------------
+
+	@Test
+	void ledgerShowsOpeningRunningAndClosingBalances() throws Exception {
+		long loan = account("2100", AccountType.LIABILITY);
+		long cash = account("1000", AccountType.ASSET);
+		post(LocalDate.of(2033, 1, 10), cash, loan, "1000.00"); // borrow: loan +1000
+		post(LocalDate.of(2033, 2, 10), loan, cash, "300.00"); // repay: loan -300
+		post(LocalDate.of(2033, 3, 10), cash, loan, "50.50"); // borrow: loan +50.50
+		post(LocalDate.of(2033, 4, 10), loan, cash, "100.00"); // repay: loan -100
+
+		mvc.perform(get("/api/v1/accounts/" + loan + "/ledger").param("from", "2033-02-01").param("to", "2033-03-31"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.accountId").value(loan))
+			.andExpect(jsonPath("$.code").value(prefix + "-2100"))
+			.andExpect(jsonPath("$.type").value("LIABILITY"))
+			.andExpect(jsonPath("$.from").value("2033-02-01"))
+			.andExpect(jsonPath("$.to").value("2033-03-31"))
+			.andExpect(jsonPath("$.generatedAt").isString())
+			.andExpect(jsonPath("$.openingBalance").value("1000.00"))
+			.andExpect(jsonPath("$.lines", hasSize(2)))
+			.andExpect(jsonPath("$.lines[0].entryDate").value("2033-02-10"))
+			.andExpect(jsonPath("$.lines[0].debit").value("300.00"))
+			.andExpect(jsonPath("$.lines[0].credit").value("0.00"))
+			.andExpect(jsonPath("$.lines[0].balance").value("700.00"))
+			.andExpect(jsonPath("$.lines[0].entryNumber").isNumber())
+			.andExpect(jsonPath("$.lines[1].balance").value("750.50"))
+			.andExpect(jsonPath("$.totalDebits").value("300.00"))
+			.andExpect(jsonPath("$.totalCredits").value("50.50"))
+			.andExpect(jsonPath("$.closingBalance").value("750.50"));
+
+		mvc.perform(get("/api/v1/accounts/" + loan + "/ledger"))
+			.andExpect(jsonPath("$.openingBalance").value("0.00"))
+			.andExpect(jsonPath("$.lines", hasSize(4)))
+			.andExpect(jsonPath("$.closingBalance").value("650.50"));
+		// The cash side runs in its own (debit) direction.
+		mvc.perform(get("/api/v1/accounts/" + cash + "/ledger"))
+			.andExpect(jsonPath("$.closingBalance").value("650.50"));
+	}
+
+	@Test
+	void ledgerErrors() throws Exception {
+		mvc.perform(get("/api/v1/accounts/" + Long.MAX_VALUE + "/ledger"))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.type").value(PROBLEMS + "not-found"));
+		long cash = account("1000", AccountType.ASSET);
+		mvc.perform(get("/api/v1/accounts/" + cash + "/ledger").param("from", "2033-02-01").param("to", "2033-01-01"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.type").value(PROBLEMS + "invalid-parameter"));
+		mvc.perform(get("/api/v1/accounts/" + cash + "/ledger").param("from", "soon"))
+			.andExpect(status().isBadRequest());
+	}
+
+	// --- report endpoints --------------------------------------------------------------------------------------------
+
+	@Test
+	void reportEndpointsReturnTheirShape() throws Exception {
+		long cash = account("1000", AccountType.ASSET);
+		long capital = account("3000", AccountType.EQUITY);
+		long rent = account("5000", AccountType.EXPENSE);
+		post(LocalDate.of(2034, 1, 2), cash, capital, "5000.00");
+		post(LocalDate.of(2034, 1, 3), rent, cash, "1200.00");
+
+		mvc.perform(get(REPORTS + "/trial-balance").param("asOf", "2034-01-31"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.asOf").value("2034-01-31"))
+			.andExpect(jsonPath("$.generatedAt").isString())
+			.andExpect(jsonPath("$.balanced").value(true))
+			.andExpect(jsonPath("$.accounts[?(@.accountId == %d)].debit".formatted(cash)).value("3800.00"))
+			.andExpect(jsonPath("$.accounts[?(@.accountId == %d)].credit".formatted(capital)).value("5000.00"));
+
+		mvc.perform(get(REPORTS + "/balance-sheet").param("asOf", "2034-01-31"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.balanced").value(true))
+			.andExpect(jsonPath("$.generatedAt").isString())
+			.andExpect(jsonPath("$.assets.lines[?(@.accountId == %d)].amount".formatted(cash)).value("3800.00"))
+			.andExpect(jsonPath("$.equity.lines[-1:].name").value(ReportService.NET_INCOME_LINE))
+			.andExpect(jsonPath("$.currentNetIncome").isString())
+			.andExpect(jsonPath("$.totalLiabilitiesAndEquity").isString());
+
+		mvc.perform(get(REPORTS + "/income-statement").param("from", "2034-01-01").param("to", "2034-01-31"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.from").value("2034-01-01"))
+			.andExpect(jsonPath("$.to").value("2034-01-31"))
+			.andExpect(jsonPath("$.generatedAt").isString())
+			.andExpect(jsonPath("$.expenses.lines[?(@.accountId == %d)].amount".formatted(rent)).value("1200.00"))
+			.andExpect(jsonPath("$.netIncome").isString());
+
+		mvc.perform(get(REPORTS + "/trial-balance")).andExpect(status().isOk())
+			.andExpect(jsonPath("$.asOf").value(LocalDate.now().toString()));
+	}
+
+	@Test
+	void badReportParametersAre400() throws Exception {
+		mvc.perform(get(REPORTS + "/trial-balance").param("asOf", "yesterday")).andExpect(status().isBadRequest());
+		mvc.perform(get(REPORTS + "/balance-sheet").param("asOf", "2026-02-30")).andExpect(status().isBadRequest());
+		mvc.perform(get(REPORTS + "/income-statement").param("from", "2026-02-01").param("to", "2026-01-01"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.type").value(PROBLEMS + "invalid-parameter"));
+	}
+
+	// --- helpers -----------------------------------------------------------------------------------------------------
+
+	private long account(String code, AccountType type) {
+		return jdbc.queryForObject("INSERT INTO account (code, name, type) VALUES (?, ?, ?) RETURNING id", Long.class,
+				prefix + "-" + code, "Account " + prefix + "-" + code, type.name());
+	}
+
+	/** Debits one account and credits another. */
+	private void post(LocalDate date, long debitAccount, long creditAccount, String amount) {
+		journal.post(new JournalEntryRequest(date, "test", null,
+				List.of(line(debitAccount, amount, null), line(creditAccount, null, amount))));
+	}
+
+	private static JournalLineRequest line(long accountId, String debit, String credit) {
+		return new JournalLineRequest(accountId, debit == null ? null : new BigDecimal(debit),
+				credit == null ? null : new BigDecimal(credit), null);
+	}
+
+	/** 2–5 lines on random accounts with random amounts; the last line makes debits equal credits. */
+	private static List<JournalLineRequest> randomBalancedLines(Random random, List<Long> ids) {
+		while (true) {
+			var lines = new ArrayList<JournalLineRequest>();
+			var net = BigDecimal.ZERO;
+			int count = 1 + random.nextInt(4);
+			for (int i = 0; i < count; i++) {
+				var amount = BigDecimal.valueOf(1 + random.nextInt(1_000_000), 2);
+				var account = ids.get(random.nextInt(ids.size()));
+				if (random.nextBoolean()) {
+					lines.add(new JournalLineRequest(account, amount, null, null));
+					net = net.add(amount);
+				}
+				else {
+					lines.add(new JournalLineRequest(account, null, amount, null));
+					net = net.subtract(amount);
+				}
+			}
+			if (net.signum() == 0) {
+				continue;
+			}
+			var account = ids.get(random.nextInt(ids.size()));
+			lines.add(net.signum() > 0 ? new JournalLineRequest(account, null, net, null)
+					: new JournalLineRequest(account, net.negate(), null, null));
+			return lines;
+		}
+	}
+
+	/** Debits minus credits per account for postings dated in {@code [from, to]} (null from = unbounded). */
+	private static Map<Long, BigDecimal> netDebits(List<Posting> postings, LocalDate from, LocalDate to) {
+		var net = new LinkedHashMap<Long, BigDecimal>();
+		for (var p : postings) {
+			if ((from == null || !p.date().isBefore(from)) && !p.date().isAfter(to)) {
+				net.merge(p.accountId(), p.debit().subtract(p.credit()), BigDecimal::add);
+			}
+		}
+		return net;
+	}
+
+	/** Amount per account id across report sections; the computed net-income line has no account and is skipped. */
+	private static Map<Long, BigDecimal> amounts(ReportSection... sections) {
+		var map = new LinkedHashMap<Long, BigDecimal>();
+		for (var section : sections) {
+			for (var line : section.lines()) {
+				if (line.accountId() != null) {
+					map.put(line.accountId(), new BigDecimal(line.amount()));
+				}
+			}
+		}
+		return map;
+	}
+
+	private static BigDecimal zeroIfNull(BigDecimal amount) {
+		return amount == null ? BigDecimal.ZERO : amount;
+	}
+
+}

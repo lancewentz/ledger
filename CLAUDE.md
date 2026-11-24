@@ -60,6 +60,12 @@ Docker must be running for the tests (Testcontainers) and for Compose.
 - Journal: entities are `@Immutable`; after saving, `JournalService` runs `SET CONSTRAINTS ... IMMEDIATE` so the
   deferred balance triggers fail inside the request (as `DataIntegrityViolationException`), not at commit. Reversals are
   exempt from R6 (inactive accounts). "Today" comes from the injected `java.time.Clock` bean.
+- Reports (`report` package, also serves `GET /accounts/{id}/ledger`): computed live with SQL aggregates
+  (`ReportRepository`, `NamedParameterJdbcTemplate`); no stored balances. Date bounds are inclusive; missing
+  `asOf`/`to` means today, missing `from` means all time. Report amounts are in each account's normal direction
+  (negative = abnormal side); the trial balance puts each net balance in the debit or credit column by sign. Zero
+  balances are omitted. Report tests share the DB with other tests, so assert on the test's own accounts and on
+  `balanced`, never on global totals; use entry dates in distinct future years to keep date-range tests isolated.
 - Money out: `Money.format(amount)` → `"1500.00"` string fields in DTOs.
 - Accounts: a parent must have the same type as its children; `code`/`type` are locked once an account has postings.
 - OpenAPI: springdoc 3.x (`/v3/api-docs`, `/swagger-ui.html`).
@@ -71,3 +77,4 @@ Docker must be running for the tests (Testcontainers) and for Compose.
 - [x] Phase 1: database schema
 - [x] Phase 2: accounts API
 - [x] Phase 3: journal entries API
+- [x] Phase 4: ledger and reports API
