@@ -1,7 +1,6 @@
 package com.lance.ledger.account;
 
 import java.util.HashSet;
-import java.util.Locale;
 import java.util.Objects;
 
 import org.springframework.data.domain.Page;
@@ -13,6 +12,7 @@ import com.lance.ledger.common.BusinessRuleException;
 import com.lance.ledger.common.ConflictException;
 import com.lance.ledger.common.Money;
 import com.lance.ledger.common.NotFoundException;
+import com.lance.ledger.common.Search;
 
 /**
  * Chart-of-accounts rules (DESIGN.md §7.2):
@@ -34,7 +34,7 @@ public class AccountService {
 	}
 
 	public Page<AccountSummary> list(AccountType type, Boolean active, String q, Pageable pageable) {
-		return accounts.search(type, active, likePattern(q), pageable).map(AccountSummary::from);
+		return accounts.search(type, active, Search.likePattern(q), pageable).map(AccountSummary::from);
 	}
 
 	public AccountResponse get(long id) {
@@ -143,18 +143,6 @@ public class AccountService {
 	private static BusinessRuleException cycle() {
 		return new BusinessRuleException("invalid-parent", "Invalid parent account",
 				"An account cannot be its own parent or ancestor.");
-	}
-
-	/** Lower-case, LIKE-escaped (escape character {@code !}) contains-pattern; matches everything when q is blank. */
-	static String likePattern(String q) {
-		if (q == null || q.isBlank()) {
-			return "%";
-		}
-		var escaped = q.strip().toLowerCase(Locale.ROOT)
-			.replace("!", "!!")
-			.replace("%", "!%")
-			.replace("_", "!_");
-		return "%" + escaped + "%";
 	}
 
 }

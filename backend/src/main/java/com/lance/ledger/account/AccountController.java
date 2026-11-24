@@ -16,8 +16,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
-import com.lance.ledger.common.BadRequestException;
 import com.lance.ledger.common.PageResponse;
+import com.lance.ledger.common.Search;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -29,10 +29,6 @@ import jakarta.validation.Valid;
 @Tag(name = "Accounts")
 public class AccountController {
 
-	/**
-	 * The list query is a custom JPQL {@code @Query}, so an unknown sort property reaches Hibernate as a 500 rather
-	 * than a Spring Data {@code PropertyReferenceException}. Whitelist instead.
-	 */
 	private static final List<String> SORTABLE = List.of("code", "name", "type", "active", "createdAt", "updatedAt");
 
 	private final AccountService service;
@@ -46,12 +42,7 @@ public class AccountController {
 	public PageResponse<AccountSummary> list(@RequestParam(required = false) AccountType type,
 			@RequestParam(required = false) Boolean active, @RequestParam(required = false) String q,
 			@PageableDefault(size = 20, sort = "code", direction = Sort.Direction.ASC) Pageable pageable) {
-		for (Sort.Order order : pageable.getSort()) {
-			if (!SORTABLE.contains(order.getProperty())) {
-				throw new BadRequestException("Cannot sort by '" + order.getProperty() + "'. Allowed: "
-						+ String.join(", ", SORTABLE) + ".");
-			}
-		}
+		Search.requireSortable(pageable, SORTABLE);
 		return PageResponse.of(service.list(type, active, q, pageable));
 	}
 

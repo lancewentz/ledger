@@ -13,6 +13,7 @@ writing code.** Work one phase (§10) at a time and stop at the end of each phas
 | Run backend with demo data | `cd backend; ./mvnw spring-boot:run "-Dspring-boot.run.profiles=dev"` (user `demo` / `demo1234`) |
 | Run backend with a throwaway DB | `cd backend; ./mvnw spring-boot:test-run` (Testcontainers, no Compose needed) |
 | **Full test/check** (used by `;c`) | `cd backend; ./mvnw -B verify` |
+| Coverage report | Produced by `verify` at `backend/target/site/jacoco/index.html`. `verify` fails below 80% line coverage in `journal` or `report` (DESIGN.md §9) |
 
 Docker must be running for the tests (Testcontainers) and for Compose.
 
@@ -52,6 +53,13 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   `{field, message}`. Unique-violation (23505) that slips past the service becomes 409.
 - Lists return `common.PageResponse` (`content, page, size, totalElements, totalPages`), never Spring's `PageImpl`.
   Max page size 100. Spring Data 4 moved `PropertyReferenceException` to `org.springframework.data.core`.
+  Lists backed by a custom `@Query` must call `Search.requireSortable(pageable, ALLOWED)`: an unknown `?sort=`
+  property otherwise reaches Hibernate and becomes a 500. `Search.likePattern(q)` builds the `?q=` LIKE pattern.
+- Current user: inject `auth.CurrentUser`. Until Phase 5 it is `PlaceholderCurrentUser`, which acts as an `app_user`
+  named `system` (created on first use, cannot log in). Phase 5 replaces it with the JWT principal.
+- Journal: entities are `@Immutable`; after saving, `JournalService` runs `SET CONSTRAINTS ... IMMEDIATE` so the
+  deferred balance triggers fail inside the request (as `DataIntegrityViolationException`), not at commit. Reversals are
+  exempt from R6 (inactive accounts). "Today" comes from the injected `java.time.Clock` bean.
 - Money out: `Money.format(amount)` → `"1500.00"` string fields in DTOs.
 - Accounts: a parent must have the same type as its children; `code`/`type` are locked once an account has postings.
 - OpenAPI: springdoc 3.x (`/v3/api-docs`, `/swagger-ui.html`).
@@ -61,4 +69,5 @@ Docker must be running for the tests (Testcontainers) and for Compose.
 
 - [x] Phase 0: project setup
 - [x] Phase 1: database schema
-- [ ] Phase 2: accounts API
+- [x] Phase 2: accounts API
+- [x] Phase 3: journal entries API
