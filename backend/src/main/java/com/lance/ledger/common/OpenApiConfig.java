@@ -8,7 +8,10 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import io.swagger.v3.oas.annotations.OpenAPIDefinition;
+import io.swagger.v3.oas.annotations.enums.SecuritySchemeType;
 import io.swagger.v3.oas.annotations.info.Info;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.security.SecurityScheme;
 import io.swagger.v3.oas.models.media.IntegerSchema;
 import io.swagger.v3.oas.models.parameters.Parameter;
 import io.swagger.v3.oas.models.parameters.PathParameter;
@@ -17,7 +20,10 @@ import io.swagger.v3.oas.models.parameters.PathParameter;
 @Configuration(proxyBeanMethods = false)
 @OpenAPIDefinition(info = @Info(title = "Ledger API", version = "v1",
 		description = "Double-entry bookkeeping. Money is sent as strings, for example \"1250.00\". Accounting "
-				+ "endpoints are scoped to one business: /api/v1/businesses/{businessId}/..."))
+				+ "endpoints are scoped to one business: /api/v1/businesses/{businessId}/... Log in with POST "
+				+ "/api/v1/auth/login and send the token as 'Authorization: Bearer <token>'."),
+		security = @SecurityRequirement(name = "bearer"))
+@SecurityScheme(name = "bearer", type = SecuritySchemeType.HTTP, scheme = "bearer", bearerFormat = "JWT")
 class OpenApiConfig {
 
 	private static final String BUSINESS_ID = "businessId";

@@ -26,11 +26,13 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.context.WebApplicationContext;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.jayway.jsonpath.JsonPath;
 import com.lance.ledger.TestcontainersConfiguration;
+import com.lance.ledger.auth.TestAuth;
 import com.lance.ledger.business.TestBusinesses;
 
 /**
@@ -45,6 +47,8 @@ class JournalEntryApiTests {
 	private static final String PROBLEMS = "https://ledger.example/problems/";
 
 	@Autowired
+	WebApplicationContext context;
+
 	MockMvc mvc;
 
 	@Autowired
@@ -58,6 +62,7 @@ class JournalEntryApiTests {
 
 	String prefix;
 	long business;
+	long admin;
 	String entries;
 	String accountsPath;
 	long cash;
@@ -69,6 +74,8 @@ class JournalEntryApiTests {
 		business = TestBusinesses.create(jdbc);
 		entries = TestBusinesses.path(business) + "/journal-entries";
 		accountsPath = TestBusinesses.path(business) + "/accounts";
+		admin = TestBusinesses.adminOf(jdbc, business);
+		mvc = TestAuth.mvcAs(context, admin);
 		TestBusinesses.enter(business);
 		cash = account("1000", "ASSET");
 		rent = account("5000", "EXPENSE");
@@ -99,7 +106,7 @@ class JournalEntryApiTests {
 			.andExpect(jsonPath("$.reversesEntryId").doesNotExist())
 			.andExpect(jsonPath("$.reversedByEntryId").doesNotExist())
 			.andExpect(jsonPath("$.total").value("1500.00"))
-			.andExpect(jsonPath("$.createdBy").value(systemUserId()))
+			.andExpect(jsonPath("$.createdBy").value(admin))
 			.andExpect(jsonPath("$.createdAt").isString())
 			.andExpect(jsonPath("$.lines", hasSize(2)))
 			.andExpect(jsonPath("$.lines[0].lineNumber").value(1))
@@ -230,8 +237,7 @@ class JournalEntryApiTests {
 	@Test
 	void r4DatabaseRejectsUnbalancedEntryDuringTheRequestNotAtCommit() {
 		// Defense in depth: what the database does if a service bug let an unbalanced entry through.
-		Long userId = jdbc.queryForObject("INSERT INTO app_user (username, password_hash, display_name) "
-				+ "VALUES (?, 'x', 'Test') RETURNING id", Long.class, "journal-test-" + prefix);
+		long userId = admin;
 		assertThatThrownBy(() -> tx.executeWithoutResult(s -> {
 			Long entryId = jdbc.queryForObject("INSERT INTO journal_entry (business_id, entry_date, description, "
 					+ "created_by) VALUES (?, ?, 'bad', ?) RETURNING id", Long.class, business,
@@ -368,10 +374,6 @@ class JournalEntryApiTests {
 		return tx.execute(s -> jdbc.queryForObject(
 				"INSERT INTO account (business_id, code, name, type) VALUES (?, ?, ?, ?) RETURNING id", Long.class,
 				business, prefix + "-" + code, "Account " + prefix + "-" + code, type));
-	}
-
-	private long systemUserId() {
-		return jdbc.queryForObject("SELECT id FROM app_user WHERE username = 'system'", Long.class);
 	}
 
 	private ResultActions postEntry(String linesJson) throws Exception {

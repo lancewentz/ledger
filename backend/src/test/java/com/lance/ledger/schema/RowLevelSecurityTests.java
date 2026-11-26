@@ -21,6 +21,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import com.lance.ledger.TestcontainersConfiguration;
 import com.lance.ledger.business.TestBusinesses;
@@ -53,8 +54,8 @@ class RowLevelSecurityTests {
 	void twoBusinessesWithData() throws SQLException {
 		businessA = newBusiness();
 		businessB = newBusiness();
-		long user = queryLong(null, "INSERT INTO app_user (username, password_hash, display_name) "
-				+ "VALUES ('rls-' || gen_random_uuid(), 'x', 'Test') RETURNING id");
+		long user = queryLong(null, "INSERT INTO app_user (email, password_hash, display_name) "
+				+ "VALUES ('rls-' || gen_random_uuid() || '@test.local', 'x', 'Test') RETURNING id");
 		accountA = postIn(businessA, user);
 		accountB = postIn(businessB, user);
 		entryA = queryLong(businessA, "SELECT id FROM journal_entry WHERE business_id = " + businessA);
@@ -224,8 +225,9 @@ class RowLevelSecurityTests {
 		return result[0];
 	}
 
-	private long newBusiness() throws SQLException {
-		return queryLong(null, "INSERT INTO business (name) VALUES ('RLS test') RETURNING id");
+	/** A business with its admin (A4 requires one), via the shared test helper. */
+	private long newBusiness() {
+		return TestBusinesses.create(new JdbcTemplate(dataSource));
 	}
 
 	private static void setBusiness(Connection c, long businessId) throws SQLException {

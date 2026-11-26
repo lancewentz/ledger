@@ -329,6 +329,8 @@ Plus one demo user (`demo` / `demo1234`) and about 10 sample journal entries so 
     second business, **Second Company**, which has a few accounts and entries of its own.
   - `admin@ledger.local` / `admin1234`: a system admin.
   - `bookkeeper@ledger.local` / `bookkeeper1234`: a user in Demo Company only.
+  - `second@ledger.local` / `second1234`: business admin of Second Company. *(Added when built: Second Company needs
+    an admin of its own, A4.)*
 
 ### 6.4 Businesses, Users and Isolation (V6–V8) *(new in v1.1)*
 
@@ -466,7 +468,11 @@ New SQLSTATEs to map in the error layer:
 - **Authentication.**
   - All endpoints except `/auth/login`, `/auth/activate`, `/auth/forgot-password` and `/auth/reset-password` require
     `Authorization: Bearer <jwt>`.
-  - The JWT holds only the user id (`sub`), `iat` and `exp`. Expiry is configurable and defaults to 8 hours.
+  - The JWT holds only the user id (`sub`), `iat`, `exp` and `cv`, the user's `credentials_changed_at` in epoch
+    milliseconds. *(As built: A7 compares `cv` with the stored value instead of comparing `iat`, whose one-second
+    precision could accept a token issued in the same second as a password change.)* Expiry is configurable
+    (`LEDGER_JWT_EXPIRY`) and defaults to 8 hours. The HS256 secret comes from `LEDGER_JWT_SECRET` (at least 32 bytes);
+    when unset, a random key is generated at startup, so tokens don't survive a restart.
   - Roles, memberships and statuses are read from the database on each request (A7).
 - List endpoints are paginated: `?page=0&size=20&sort=entryDate,desc`.
 - Errors use **RFC 9457 Problem Details** (Spring's `ProblemDetail`), with field-level validation errors in an `errors` array.
@@ -480,7 +486,7 @@ New SQLSTATEs to map in the error layer:
 | POST | `/auth/login` | `{email, password}` → `{token, expiresAt, user, businesses}`. Any failure (wrong password, unknown, invited or deactivated user) is the same 401 |
 | GET | `/auth/me` | `{user, businesses}`. `user` = `{id, email, displayName, systemAdmin}`; `businesses` = the user's active memberships: `[{id, name, status, role}]` |
 | PUT | `/auth/me` | `{displayName}` |
-| POST | `/auth/change-password` | `{currentPassword, newPassword}`; invalidates earlier tokens and returns a new `{token, expiresAt}` |
+| POST | `/auth/change-password` | `{currentPassword, newPassword}`; invalidates earlier tokens and returns a new `{token, expiresAt}`. Wrong current password → 422 `wrong-password`; new password breaking the rules → 422 `invalid-password` |
 | POST | `/auth/activate` | `{token, displayName, password}` → same as login. Expired, used or unknown token → 422 `invalid-token` |
 | POST | `/auth/forgot-password` | `{email}` → always 202 with no body |
 | POST | `/auth/reset-password` | `{token, password}` → 204; invalidates earlier tokens. Bad token → 422 `invalid-token` |
@@ -567,12 +573,13 @@ All paths below are under `/businesses/{businessId}`. Any member can `GET`; the 
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/members` | List: `[{userId, email, displayName, role, active, userStatus}]`. Filters: `active`, `q` |
-| POST | `/members` | Invite `{email, displayName, role}` → 201. New email: `INVITED` user + activation email. Existing active user: membership added + notification email. Already an active member → 409. Inactive member → 409 (use `activate`). System-admin email → 422 (A6) |
+| GET | `/members` | List: `[{userId, email, displayName, role, active, userStatus}]`, by email. Filters: `active`, `q`. Not paginated (a business has few members) |
+| GET | `/members/{userId}` | One member *(added when built, as the `Location` target of an invite)* |
+| POST | `/members` | Invite `{email, displayName, role}` → 201. New email: `INVITED` user + activation email. Existing active user: membership added + notification email. Already an active member → 409. Inactive member → 409 (use `activate`). System-admin email → 422 (A6). Deactivated user → 422 `user-deactivated` (a system admin reactivates it first) |
 | PUT | `/members/{userId}` | `{role}` (A4) |
 | POST | `/members/{userId}/deactivate` | Deactivate the membership (A4) |
 | POST | `/members/{userId}/activate` | Reactivate the membership |
-| POST | `/members/{userId}/resend-invitation` | New activation link for an `INVITED` user; 409 otherwise |
+| POST | `/members/{userId}/resend-invitation` | New activation link for an `INVITED` user; 409 otherwise *(Phase 5c)* |
 
 ### 7.6 System administration *(new in v1.1)*
 
@@ -587,8 +594,8 @@ All paths below are under `/admin` and need a system admin (else 403). None of t
 | POST | `/admin/businesses/{id}/suspend` | Suspend (A2) |
 | POST | `/admin/businesses/{id}/reactivate` | Reactivate |
 | GET | `/admin/businesses/{id}/members` | Member list, as §7.5 |
-| POST | `/admin/businesses/{id}/admins` | Add a business admin `{email, displayName}` (lockout repair) |
-| POST | `/admin/businesses/{id}/members/{userId}/resend-invitation` | As §7.5 |
+| POST | `/admin/businesses/{id}/admins` | Add a business admin `{email, displayName}` (lockout repair) → 200 with the member. An existing member is promoted and reactivated |
+| POST | `/admin/businesses/{id}/members/{userId}/resend-invitation` | As §7.5 *(Phase 5c)* |
 | GET | `/admin/users` | List all users: `[{id, email, displayName, status, systemAdmin, businessCount}]`. Filters: `status`, `systemAdmin`, `q` |
 | POST | `/admin/users/{id}/deactivate` | Deactivate globally (A4, A5) |
 | POST | `/admin/users/{id}/activate` | Back to `ACTIVE` (or `INVITED` if it never set a password) |
@@ -728,7 +735,8 @@ Complete in order. Each phase ends with passing tests and a commit.
   Spring Security's resource server.
 - **Access:** real `CurrentUser` and membership check (A1–A7), and role checks.
 - **Endpoints:** §7.5 members, and the rest of §7.6. Invitations create `INVITED` users and memberships but **send no
-  email yet**.
+  email yet**. *(As built: `POST /admin/businesses` takes its first `admin` from 5b on, because the A4 trigger needs
+  one; the resend-invitation endpoints move to 5c with the email they send.)*
 - **Done when:**
   - Unauthenticated requests return 401, and tests use an authenticated helper.
   - Tests cover the role matrix (user / business admin / system admin × each endpoint group).

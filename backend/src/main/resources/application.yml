@@ -23,6 +23,12 @@ spring:
         # ?size= above this is clamped, so one request cannot pull a whole table.
         max-page-size: 100
 
+ledger:
+  jwt:
+    # HS256 signing secret, at least 32 bytes. Blank = random per start (tokens die on restart); set it when deployed.
+    secret: ${LEDGER_JWT_SECRET:}
+    expiry: ${LEDGER_JWT_EXPIRY:8h}
+
 management:
   endpoints:
     web:

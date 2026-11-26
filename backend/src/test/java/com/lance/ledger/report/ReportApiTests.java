@@ -24,9 +24,11 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.context.WebApplicationContext;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.lance.ledger.TestcontainersConfiguration;
+import com.lance.ledger.auth.TestAuth;
 import com.lance.ledger.account.AccountType;
 import com.lance.ledger.business.TestBusinesses;
 import com.lance.ledger.journal.JournalEntryRequest;
@@ -37,7 +39,8 @@ import com.lance.ledger.journal.ReverseRequest;
 /**
  * Phase 4 acceptance (DESIGN.md §10): the trial balance and balance sheet always balance, and reversals net to zero.
  * Each test works in its own new business, so reports contain only that test's postings. Services are called directly
- * with the business in scope, as the access check would set it for a request.
+ * with the business in scope and its admin authenticated, as a request would set them. A MockMvc request clears the
+ * authentication when it finishes, so each test makes its MockMvc calls last.
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest
@@ -47,6 +50,8 @@ class ReportApiTests {
 	private static final String PROBLEMS = "https://ledger.example/problems/";
 
 	@Autowired
+	WebApplicationContext context;
+
 	MockMvc mvc;
 
 	@Autowired
@@ -72,12 +77,16 @@ class ReportApiTests {
 		business = TestBusinesses.create(jdbc);
 		reportsPath = TestBusinesses.path(business) + "/reports";
 		accountsPath = TestBusinesses.path(business) + "/accounts";
+		long admin = TestBusinesses.adminOf(jdbc, business);
+		mvc = TestAuth.mvcAs(context, admin);
 		TestBusinesses.enter(business);
+		TestAuth.authenticate(admin, false);
 	}
 
 	@AfterEach
 	void leaveBusiness() {
 		TestBusinesses.exit();
+		TestAuth.clear();
 	}
 
 	/** One side of a posted line, kept by the test to compute expected balances independently of the app. */

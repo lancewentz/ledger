@@ -1,0 +1,106 @@
+package com.lance.ledger.auth;
+
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.lance.ledger.business.LastAdminGuard;
+import com.lance.ledger.business.MembershipRepository;
+import com.lance.ledger.common.ConflictException;
+import com.lance.ledger.common.NotFoundException;
+import com.lance.ledger.common.Search;
+
+/**
+ * System-admin management of users (DESIGN.md §7.6). Deactivating a user switches them off everywhere at once: the
+ * next request with any of their tokens is a 401 (A7). It is refused (409) if it would leave a business without a
+ * business admin (A4) or the installation without a system admin (A5).
+ */
+@Service
+@Transactional(readOnly = true)
+public class UserAdminService {
+
+	/** One row of the system-admin user list. {@code businessCount} counts active memberships. */
+	public record UserSummary(Long id, String email, String displayName, UserStatus status, boolean systemAdmin,
+			long businessCount) {
+	}
+
+	private final AppUserRepository users;
+	private final MembershipRepository memberships;
+	private final LastAdminGuard lastAdminGuard;
+	private final UserService userService;
+
+	public UserAdminService(AppUserRepository users, MembershipRepository memberships, LastAdminGuard lastAdminGuard,
+			UserService userService) {
+		this.users = users;
+		this.memberships = memberships;
+		this.lastAdminGuard = lastAdminGuard;
+		this.userService = userService;
+	}
+
+	public Page<UserSummary> list(UserStatus status, Boolean systemAdmin, String q, Pageable pageable) {
+		var page = users.search(status, systemAdmin, Search.likePattern(q), pageable);
+		var counts = businessCounts(page.map(AppUser::getId).getContent());
+		return page.map(u -> summary(u, counts));
+	}
+
+	@Transactional
+	public UserSummary deactivate(long id) {
+		var user = find(id);
+		if (user.getStatus() == UserStatus.DEACTIVATED) {
+			return summary(user);
+		}
+		if (user.isSystemAdmin()) {
+			var remaining = users.lockRemainingSystemAdmins();
+			if (remaining.stream().noneMatch(other -> other != id)) {
+				throw new ConflictException("last-system-admin", "Last system admin",
+						user.getEmail() + " is the last system admin. Invite another system admin first.");
+			}
+		}
+		lastAdminGuard.requireAnotherAdminEverywhere(id);
+		user.deactivate();
+		users.flush();
+		return summary(user);
+	}
+
+	@Transactional
+	public UserSummary activate(long id) {
+		var user = find(id);
+		if (user.getStatus() == UserStatus.DEACTIVATED) {
+			user.reactivate();
+			users.flush();
+		}
+		return summary(user);
+	}
+
+	@Transactional
+	public UserSummary inviteSystemAdmin(String email, String displayName) {
+		return summary(userService.inviteSystemAdmin(email, displayName));
+	}
+
+	private AppUser find(long id) {
+		return users.findById(id).orElseThrow(() -> new NotFoundException("User", id));
+	}
+
+	private UserSummary summary(AppUser user) {
+		return summary(user, businessCounts(List.of(user.getId())));
+	}
+
+	private static UserSummary summary(AppUser user, Map<Long, Long> businessCounts) {
+		return new UserSummary(user.getId(), user.getEmail(), user.getDisplayName(), user.getStatus(),
+				user.isSystemAdmin(), businessCounts.getOrDefault(user.getId(), 0L));
+	}
+
+	private Map<Long, Long> businessCounts(List<Long> userIds) {
+		if (userIds.isEmpty()) {
+			return Map.of();
+		}
+		return memberships.activeBusinessesPerUser(userIds).stream()
+			.collect(Collectors.toMap(MembershipRepository.CountRow::getId, MembershipRepository.CountRow::getCount));
+	}
+
+}

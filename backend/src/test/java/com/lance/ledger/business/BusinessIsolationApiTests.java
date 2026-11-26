@@ -20,16 +20,20 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.context.WebApplicationContext;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import com.jayway.jsonpath.JsonPath;
 import com.lance.ledger.TestcontainersConfiguration;
+import com.lance.ledger.auth.TestAuth;
 
 /**
  * Isolation through the API (DESIGN.md §9): business A and business B each get the same chart of accounts and a posted
- * entry; then every business-scoped endpoint is called in A with B's ids. Nothing of B's may be read, changed or used,
- * and an id that exists only in B behaves exactly like one that doesn't exist at all.
+ * entry; then every business-scoped endpoint is called by A's admin with B's ids. Nothing of B's may be read, changed
+ * or used, and an id that exists only in B behaves exactly like one that doesn't exist at all. Requests go out as A's
+ * admin unless they add {@code with(asB)}.
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest
@@ -39,7 +43,10 @@ class BusinessIsolationApiTests {
 	private static final String PROBLEMS = "https://ledger.example/problems/";
 
 	@Autowired
+	WebApplicationContext context;
+
 	MockMvc mvc;
+	RequestPostProcessor asB;
 
 	@Autowired
 	JdbcTemplate jdbc;
@@ -57,6 +64,8 @@ class BusinessIsolationApiTests {
 	void twoBusinessesWithTheSameCodes() throws Exception {
 		a = TestBusinesses.create(jdbc);
 		b = TestBusinesses.create(jdbc);
+		mvc = TestAuth.mvcAs(context, TestBusinesses.adminOf(jdbc, a));
+		asB = TestAuth.bearer(TestAuth.token(context, TestBusinesses.adminOf(jdbc, b)));
 		cashA = createAccount(a, "1000", "ASSET", null);
 		revenueA = createAccount(a, "4000", "REVENUE", null);
 		cashB = createAccount(b, "1000", "ASSET", null);
@@ -66,6 +75,19 @@ class BusinessIsolationApiTests {
 	}
 
 	// --- access check (A1) -------------------------------------------------------------------------------------------
+
+	@Test
+	void anotherBusinessIsNotFoundForANonMember() throws Exception {
+		for (var path : new String[] { "/accounts", "/accounts/" + cashB, "/journal-entries",
+				"/journal-entries/" + entryB, "/reports/trial-balance", "/members" }) {
+			mvc.perform(get(TestBusinesses.path(b) + path))
+				.andExpect(status().isNotFound())
+				.andExpect(jsonPath("$.detail").value("Business " + b + " does not exist."));
+		}
+		mvc.perform(post(TestBusinesses.path(b) + "/accounts").contentType(MediaType.APPLICATION_JSON)
+				.content(accountJson("9000", "EXPENSE", null)))
+			.andExpect(status().isNotFound());
+	}
 
 	@Test
 	void unknownBusinessIs404OnEveryEndpoint() throws Exception {
@@ -110,7 +132,7 @@ class BusinessIsolationApiTests {
 		expectNotFound(post(accounts + cashB + "/activate"));
 
 		// B's account is untouched.
-		mvc.perform(get(TestBusinesses.path(b) + "/accounts/" + cashB))
+		mvc.perform(get(TestBusinesses.path(b) + "/accounts/" + cashB).with(asB))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.active").value(true))
 			.andExpect(jsonPath("$.balance").value("250.00"));
@@ -169,7 +191,7 @@ class BusinessIsolationApiTests {
 		expectNotFound(get(entries + entryB));
 		expectNotFound(post(entries + entryB + "/reverse"));
 
-		mvc.perform(get(TestBusinesses.path(b) + "/journal-entries/" + entryB))
+		mvc.perform(get(TestBusinesses.path(b) + "/journal-entries/" + entryB).with(asB))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.reversedByEntryId").doesNotExist());
 	}
@@ -188,7 +210,7 @@ class BusinessIsolationApiTests {
 	void entryNumbersCountSeparatelyPerBusiness() throws Exception {
 		mvc.perform(get(TestBusinesses.path(a) + "/journal-entries/" + entryA))
 			.andExpect(jsonPath("$.entryNumber").value(1));
-		mvc.perform(get(TestBusinesses.path(b) + "/journal-entries/" + entryB))
+		mvc.perform(get(TestBusinesses.path(b) + "/journal-entries/" + entryB).with(asB))
 			.andExpect(jsonPath("$.entryNumber").value(1));
 		postEntry(a, cashA, revenueA, "1.00").andExpect(jsonPath("$.entryNumber").value(2));
 		postEntry(b, cashB, revenueB, "1.00").andExpect(jsonPath("$.entryNumber").value(2));
@@ -228,19 +250,24 @@ class BusinessIsolationApiTests {
 	}
 
 	private long createAccount(long business, String code, String type, Long parentId) throws Exception {
-		return idOf(mvc.perform(post(TestBusinesses.path(business) + "/accounts")
-				.contentType(MediaType.APPLICATION_JSON).content(accountJson(code, type, parentId)))
+		return idOf(mvc.perform(as(business, post(TestBusinesses.path(business) + "/accounts")
+				.contentType(MediaType.APPLICATION_JSON).content(accountJson(code, type, parentId))))
 			.andExpect(status().isCreated()));
+	}
+
+	/** Sends the request as the admin of {@code business}: B's admin for b, A's (the default) otherwise. */
+	private MockHttpServletRequestBuilder as(long business, MockHttpServletRequestBuilder request) {
+		return business == b ? request.with(asB) : request;
 	}
 
 	/** Debits one account and credits another in {@code business}. */
 	private ResultActions postEntry(long business, long debitAccount, long creditAccount, String amount)
 			throws Exception {
-		return mvc.perform(post(TestBusinesses.path(business) + "/journal-entries")
+		return mvc.perform(as(business, post(TestBusinesses.path(business) + "/journal-entries")
 				.contentType(MediaType.APPLICATION_JSON).content("""
 						{"entryDate": "2026-11-20", "description": "Isolation test", "lines": [
 						  {"accountId": %d, "debit": "%s"}, {"accountId": %d, "credit": "%s"}]}
-						""".formatted(debitAccount, amount, creditAccount, amount)));
+						""".formatted(debitAccount, amount, creditAccount, amount))));
 	}
 
 	private static long idOf(ResultActions result) throws Exception {

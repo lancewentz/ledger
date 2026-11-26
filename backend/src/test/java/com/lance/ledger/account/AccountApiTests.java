@@ -25,11 +25,13 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.context.WebApplicationContext;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.jayway.jsonpath.JsonPath;
 import com.lance.ledger.TestcontainersConfiguration;
+import com.lance.ledger.auth.TestAuth;
 import com.lance.ledger.business.TestBusinesses;
 
 /**
@@ -45,6 +47,8 @@ class AccountApiTests {
 	private static final String PROBLEMS = "https://ledger.example/problems/";
 
 	@Autowired
+	WebApplicationContext context;
+
 	MockMvc mvc;
 
 	@Autowired
@@ -62,6 +66,7 @@ class AccountApiTests {
 		prefix = UUID.randomUUID().toString().substring(0, 8);
 		business = TestBusinesses.create(jdbc);
 		accounts = TestBusinesses.path(business) + "/accounts";
+		mvc = TestAuth.mvcAs(context, TestBusinesses.adminOf(jdbc, business));
 		TestBusinesses.enter(business);
 	}
 
@@ -395,10 +400,7 @@ class AccountApiTests {
 	private void postEntry(long debitAccount, long creditAccount, String amount) {
 		var value = new BigDecimal(amount);
 		tx.executeWithoutResult(s -> {
-			Long userId = jdbc.queryForObject(
-					"INSERT INTO app_user (username, password_hash, display_name) VALUES (?, 'x', 'Test') "
-							+ "ON CONFLICT (username) DO UPDATE SET display_name = EXCLUDED.display_name RETURNING id",
-					Long.class, "acct-test-" + prefix);
+			long userId = TestBusinesses.adminOf(jdbc, business);
 			Long entryId = jdbc.queryForObject("INSERT INTO journal_entry (business_id, entry_date, description, "
 					+ "created_by) VALUES (?, ?, 'test', ?) RETURNING id", Long.class, business,
 					LocalDate.of(2026, 11, 20), userId);

@@ -10,7 +10,7 @@ writing code.** Work one phase (§10) at a time and stop at the end of each phas
 | Start PostgreSQL | `docker compose up -d --wait` |
 | Stop PostgreSQL | `docker compose stop` (`docker compose down -v` also wipes the data) |
 | Run backend | `cd backend; ./mvnw spring-boot:run` → http://localhost:8080/actuator/health |
-| Run backend with demo data | `cd backend; ./mvnw spring-boot:run "-Dspring-boot.run.profiles=dev"` (user `demo` / `demo1234`) |
+| Run backend with demo data | `cd backend; ./mvnw spring-boot:run "-Dspring-boot.run.profiles=dev"` (logins in DESIGN.md §6.3, e.g. `demo@ledger.local` / `demo1234`, system admin `admin@ledger.local` / `admin1234`) |
 | Run backend with a throwaway DB | `cd backend; ./mvnw spring-boot:test-run` (Testcontainers, no Compose needed) |
 | **Full test/check** (used by `;c`) | `cd backend; ./mvnw -B verify` |
 | Coverage report | Produced by `verify` at `backend/target/site/jacoco/index.html`. `verify` fails below 80% line coverage in `journal` or `report` (DESIGN.md §9) |
@@ -31,7 +31,9 @@ Docker must be running for the tests (Testcontainers) and for Compose.
 
 - Packages by feature under `com.lance.ledger` (`account`, `journal`, `report`, `business`, `auth`, `common`).
 - Config is `application.yml`. DB connection comes from `LEDGER_DB_URL`, `LEDGER_DB_USERNAME` and `LEDGER_DB_PASSWORD`,
-  with defaults that match Compose. `LEDGER_DB_PORT` changes the host port Compose publishes.
+  with defaults that match Compose. `LEDGER_DB_PORT` changes the host port Compose publishes. `LEDGER_JWT_SECRET`
+  (≥ 32 bytes) signs tokens; unset means a random key per start (logged as a warning). `LEDGER_JWT_EXPIRY` defaults
+  to `8h`.
 - Hibernate `ddl-auto: validate`: the schema comes only from Flyway migrations in
   `backend/src/main/resources/db/migration`. Never edit a committed migration.
 - Seed data lives in `db/seed` (V5) and loads only under the `dev` profile (`application-dev.yml` adds that Flyway
@@ -40,7 +42,9 @@ Docker must be running for the tests (Testcontainers) and for Compose.
 - DB triggers (V4) raise these SQLSTATEs, for mapping in the service/error layer: unbalanced or < 2 lines → `23514`
   (constraint `journal_entry_balanced` / `journal_entry_min_lines`, checked at **commit**); UPDATE of journal
   rows → `23000`. R2/R3 CHECKs → `23514`; R7 and R10 (cross-business reference) → `23503`; R8 duplicate reversal →
-  `23505`; row-level-security violation or any DELETE by the app → `42501`.
+  `23505`; row-level-security violation or any DELETE by the app → `42501`. V7 access rules raise `23514` with
+  constraint `business_has_admin` (A4, deferred), `system_has_admin` (A5, deferred) or
+  `system_admin_has_no_membership` (A6); `GlobalExceptionHandler` maps those to 409.
 - **Businesses (V6, DESIGN.md §5.4, §6.4).** Accounting endpoints live under `/api/v1/businesses/{businessId}/...`.
   `business.BusinessAccessInterceptor` checks the business (404 if missing or not a member, 403 `business-suspended`)
   and puts it in `BusinessContext`; services inject `business.CurrentBusiness` and pass its id to every repository
@@ -53,10 +57,25 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   Flyway runs as the owner on its own connection (`IsolationDataConfig`). `business`/`app_user` have no RLS.
 - **Entry numbers (R9)** come from `business.next_entry_number` via a `BEFORE INSERT` trigger: per business, from 1,
   no gaps; any supplied value is ignored. `journal_line.business_id` must equal its entry's (composite FKs, R10).
-- Membership is a placeholder until Phase 5b (`PlaceholderBusinessMembership`: everyone is a member of everything);
-  `/api/v1/admin/**` is unprotected until then.
-- Tests: each test creates its own business (`business.TestBusinesses.create(jdbc)`, `path(id)`), so lists, totals and
-  entry numbers start empty. Raw SQL on accounting tables needs `TestBusinesses.enter(id)` (pair with `exit()` in
+- **Auth (Phase 5b).** Spring Security resource server with HS256 JWTs (`auth.SecurityConfig`, `TokenService`).
+  `POST /api/v1/auth/login`, health and OpenAPI are public; `/api/v1/admin/**` needs `ROLE_SYSTEM_ADMIN`; everything
+  else needs a token. `UserJwtAuthenticationConverter` loads the user on **every request** (must be `ACTIVE`, token
+  `cv` claim must equal `credentials_changed_at` millis) — so deactivation and password changes take effect at once.
+  Inject `auth.CurrentUser` (or `AuthenticatedUser.current()`); roles in a business come from `business_membership`
+  per request (`MembershipRepository.isActiveMember`/`hasActiveRole`), never from the token. 401/403 from the
+  security filters are forwarded to `GlobalExceptionHandler` so they are Problem Details too.
+- **Last-admin rules.** Demoting/deactivating a business admin goes through `business.LastAdminGuard` (locks the
+  business row, then counts other admins); deactivating a system admin locks the remaining system admins
+  (`AppUserRepository.lockRemainingSystemAdmins`). Keep that lock-then-count order for any new path that removes an
+  admin.
+- Emails are stored lower-case (`auth.Emails.normalize`); the DB has `CHECK (email = lower(email))`.
+- Tests: each test creates its own business (`business.TestBusinesses.create(jdbc)`, `path(id)`) **with its own
+  business admin** (`adminOf(jdbc, id)`; a business can't exist without one), so lists, totals and entry numbers start
+  empty. API tests build `mvc = auth.TestAuth.mvcAs(context, userId)` (real token on every request through the real
+  filter chain); `TestAuth.anonymousMvc`, `bearer(token)` for one-off requests as someone else, `createUser(jdbc,
+  prefix, systemAdmin)` (password `TestAuth.PASSWORD`). Code that calls services directly needs
+  `TestAuth.authenticate(userId, sysAdmin)` + `clear()`; a MockMvc request clears it when it finishes, so do direct
+  calls first. System admins are global: a test about "the last system admin" must deactivate the others itself. Raw SQL on accounting tables needs `TestBusinesses.enter(id)` (pair with `exit()` in
   `@AfterEach`) **and** a transaction (`tx.execute(...)`), and must set `business_id` columns. Raw JDBC connections
   from the pool must run `set_config('app.business_id', ?, true)` themselves. To check what is really stored, or to
   show a trigger holds even for the owner, use `TestBusinesses.asOwner(jdbcConnectionDetails, ...)`. Code outside a
@@ -75,9 +94,6 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   Max page size 100. Spring Data 4 moved `PropertyReferenceException` to `org.springframework.data.core`.
   Lists backed by a custom `@Query` must call `Search.requireSortable(pageable, ALLOWED)`: an unknown `?sort=`
   property otherwise reaches Hibernate and becomes a 500. `Search.likePattern(q)` builds the `?q=` LIKE pattern.
-- Current user: inject `auth.CurrentUser`. Until Phase 5b it is `PlaceholderCurrentUser`, which acts as an `app_user`
-  named `system` (created on first use, in a second connection, cannot log in). Phase 5b replaces it with the JWT
-  principal.
 - Journal: entities are `@Immutable`; after saving, `JournalService` runs `SET CONSTRAINTS ... IMMEDIATE` so the
   deferred balance triggers fail inside the request (as `DataIntegrityViolationException`), not at commit. Reversals are
   exempt from R6 (inactive accounts). "Today" comes from the injected `java.time.Clock` bean.
@@ -99,5 +115,5 @@ Docker must be running for the tests (Testcontainers) and for Compose.
 - [x] Phase 3: journal entries API
 - [x] Phase 4: ledger and reports API
 - [x] Phase 5a: businesses and isolation (DESIGN.md v1.1: §5.4, §6.4)
-- [ ] Phase 5b: authentication and roles
+- [x] Phase 5b: authentication and roles
 - [ ] Phase 5c: invitations and password reset (mail)

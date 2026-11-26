@@ -1,5 +1,7 @@
 package com.lance.ledger.business;
 
+import java.util.Optional;
+
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -19,5 +21,9 @@ public interface BusinessRepository extends JpaRepository<Business, Long> {
 			  and lower(b.name) like :pattern escape '!'
 			""")
 	Page<Business> search(@Param("status") BusinessStatus status, @Param("pattern") String pattern, Pageable pageable);
+
+	/** Locks the business row until the transaction ends (A4, see {@link LastAdminGuard}). */
+	@Query(value = "SELECT id FROM business WHERE id = :id FOR UPDATE", nativeQuery = true)
+	Optional<Long> lockById(@Param("id") long id);
 
 }

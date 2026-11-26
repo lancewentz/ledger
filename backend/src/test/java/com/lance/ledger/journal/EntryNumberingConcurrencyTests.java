@@ -21,7 +21,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.lance.ledger.TestcontainersConfiguration;
-import com.lance.ledger.auth.CurrentUser;
+import com.lance.ledger.auth.TestAuth;
 import com.lance.ledger.business.BusinessContext;
 import com.lance.ledger.business.TestBusinesses;
 
@@ -42,8 +42,6 @@ class EntryNumberingConcurrencyTests {
 	@Autowired
 	TransactionTemplate tx;
 
-	@Autowired
-	CurrentUser currentUser;
 
 	@Test
 	void concurrentPostingsInOneBusinessGetGaplessNumbers() throws Exception {
@@ -51,9 +49,7 @@ class EntryNumberingConcurrencyTests {
 		long[] accounts = BusinessContext.callAs(business, () -> tx.execute(s -> new long[] {
 				account(business, "1000", "ASSET"), account(business, "4000", "REVENUE") }));
 
-		// The placeholder user (until Phase 5b) is created on first use in a second connection; do that up front so
-		// the posting threads don't each need two connections at once.
-		currentUser.id();
+		long admin = TestBusinesses.adminOf(jdbc, business);
 
 		var start = new CountDownLatch(1);
 		var pool = Executors.newFixedThreadPool(POSTINGS);
@@ -62,6 +58,7 @@ class EntryNumberingConcurrencyTests {
 			for (int i = 0; i < POSTINGS; i++) {
 				Callable<Long> post = () -> {
 					start.await();
+					TestAuth.authenticate(admin, false);
 					return BusinessContext.callAs(business, () -> journal.post(new JournalEntryRequest(
 							LocalDate.of(2026, 11, 20), "Concurrent", null, List.of(
 									new JournalLineRequest(accounts[0], new BigDecimal("1.00"), null, null),

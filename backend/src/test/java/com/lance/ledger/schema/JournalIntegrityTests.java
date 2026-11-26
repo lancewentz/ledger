@@ -24,8 +24,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import com.lance.ledger.TestcontainersConfiguration;
+import com.lance.ledger.business.TestBusinesses;
 
 /**
  * Proves the database itself rejects journal data that breaks the posting rules (DESIGN.md §5.2, §6.2, §6.4), using raw
@@ -61,8 +63,8 @@ class JournalIntegrityTests {
 		var suffix = UUID.randomUUID().toString().substring(0, 8);
 		business = newBusiness();
 		inCommittedTransaction(c -> {
-			userId = insertReturningId(c, "INSERT INTO app_user (username, password_hash, display_name) "
-					+ "VALUES (?, 'x', 'Test')", "user-" + suffix);
+			userId = insertReturningId(c, "INSERT INTO app_user (email, password_hash, display_name) "
+					+ "VALUES (?, 'x', 'Test')", "integrity-" + suffix + "@test.local");
 			cashId = insertAccount(c, business, "1000", "ASSET", null);
 			revenueId = insertAccount(c, business, "4000", "REVENUE", null);
 		});
@@ -197,7 +199,8 @@ class JournalIntegrityTests {
 			"DELETE FROM journal_line WHERE entry_id = ?",
 			"DELETE FROM account WHERE id = ?",
 			"DELETE FROM business WHERE id = ?",
-			"DELETE FROM app_user WHERE id = ?" })
+			"DELETE FROM app_user WHERE id = ?",
+			"DELETE FROM business_membership WHERE id = ?" })
 	void applicationRoleCannotDelete(String sql) throws SQLException {
 		long entryId = postBalancedEntry();
 
@@ -367,11 +370,9 @@ class JournalIntegrityTests {
 		return catchThrowableOfType(SQLException.class, () -> inCommittedTransaction(work));
 	}
 
-	private long newBusiness() throws SQLException {
-		try (var c = dataSource.getConnection();
-				var ps = c.prepareStatement("INSERT INTO business (name) VALUES ('Integrity test') RETURNING id")) {
-			return singleLong(ps);
-		}
+	/** A business with its admin (A4 requires one), via the shared test helper. */
+	private long newBusiness() {
+		return TestBusinesses.create(new JdbcTemplate(dataSource));
 	}
 
 	private long postBalancedEntry() throws SQLException {

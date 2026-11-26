@@ -24,8 +24,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 
 /**
- * System administration of businesses (DESIGN.md §7.6). Not yet protected: Phase 5b restricts {@code /admin} to system
- * admins and adds the member endpoints and the first business admin on create.
+ * System administration of businesses (DESIGN.md §7.6). {@code /admin/**} is for system admins only (security config).
+ * None of these endpoints return accounting data.
  */
 @RestController
 @RequestMapping("/api/v1/admin/businesses")
@@ -35,9 +35,11 @@ public class BusinessAdminController {
 	private static final List<String> SORTABLE = List.of("name", "status", "createdAt", "updatedAt");
 
 	private final BusinessService service;
+	private final MemberService members;
 
-	public BusinessAdminController(BusinessService service) {
+	public BusinessAdminController(BusinessService service, MemberService members) {
 		this.service = service;
+		this.members = members;
 	}
 
 	@GetMapping
@@ -56,8 +58,10 @@ public class BusinessAdminController {
 	}
 
 	@PostMapping
-	@Operation(summary = "Create a business")
-	public ResponseEntity<BusinessResponse> create(@Valid @RequestBody BusinessRequest request) {
+	@Operation(summary = "Onboard a business",
+			description = "Creates the business and its first business admin: a new email becomes an invited user, an "
+					+ "existing account is added directly.")
+	public ResponseEntity<BusinessResponse> create(@Valid @RequestBody BusinessCreateRequest request) {
 		var created = service.create(request);
 		var location = ServletUriComponentsBuilder.fromCurrentRequest()
 			.path("/{id}")
@@ -82,6 +86,20 @@ public class BusinessAdminController {
 	@Operation(summary = "Reactivate a suspended business")
 	public BusinessResponse reactivate(@PathVariable long id) {
 		return service.reactivate(id);
+	}
+
+	@GetMapping("/{id}/members")
+	@Operation(summary = "List a business's members")
+	public List<MemberResponse> members(@PathVariable long id, @RequestParam(required = false) Boolean active,
+			@RequestParam(required = false) String q) {
+		return members.list(id, active, q);
+	}
+
+	@PostMapping("/{id}/admins")
+	@Operation(summary = "Make someone a business admin (lockout repair)",
+			description = "Adds or reactivates the person as an active business admin of the business.")
+	public MemberResponse addAdmin(@PathVariable long id, @Valid @RequestBody AdminInviteRequest request) {
+		return members.addAdmin(id, request.email(), request.displayName());
 	}
 
 }

@@ -6,6 +6,9 @@ import java.util.function.Function;
 import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+
+import com.lance.ledger.auth.TestAuth;
 
 /**
  * Test helpers for business isolation. Each test creates its own business, so it never sees another test's rows.
@@ -16,13 +19,38 @@ import org.springframework.jdbc.datasource.SingleConnectionDataSource;
  */
 public final class TestBusinesses {
 
+	private static final String ADMIN_PASSWORD_HASH = new BCryptPasswordEncoder(4).encode(TestAuth.PASSWORD);
+
 	private TestBusinesses() {
 	}
 
-	/** A new active business. The {@code business} table has no row-level security, so plain JDBC is enough. */
+	/**
+	 * A new active business with its own active business admin (a business always has one, A4; see
+	 * {@link #adminOf}). One statement, so the deferred A4 trigger sees business and membership together.
+	 */
 	public static long create(JdbcTemplate jdbc) {
-		return jdbc.queryForObject("INSERT INTO business (name) VALUES (?) RETURNING id", Long.class,
-				"Test business " + UUID.randomUUID().toString().substring(0, 8));
+		var suffix = UUID.randomUUID().toString().substring(0, 8);
+		return jdbc.queryForObject("""
+				WITH b AS (INSERT INTO business (name) VALUES (?) RETURNING id),
+				     u AS (INSERT INTO app_user (email, password_hash, display_name, status)
+				           VALUES (?, ?, 'Test business admin', 'ACTIVE') RETURNING id),
+				     m AS (INSERT INTO business_membership (business_id, user_id, role)
+				           SELECT b.id, u.id, 'BUSINESS_ADMIN' FROM b, u)
+				SELECT id FROM b""", Long.class, "Test business " + suffix, "admin-" + suffix + "@test.local",
+				ADMIN_PASSWORD_HASH);
+	}
+
+	/** The business admin {@link #create} made (the earliest business-admin membership). */
+	public static long adminOf(JdbcTemplate jdbc, long businessId) {
+		return jdbc.queryForObject("""
+				SELECT user_id FROM business_membership WHERE business_id = ? AND role = 'BUSINESS_ADMIN'
+				 ORDER BY id LIMIT 1""", Long.class, businessId);
+	}
+
+	/** Adds an existing user to a business with {@code role}. */
+	public static void addMember(JdbcTemplate jdbc, long businessId, long userId, MembershipRole role) {
+		jdbc.update("INSERT INTO business_membership (business_id, user_id, role) VALUES (?, ?, ?)", businessId, userId,
+				role.name());
 	}
 
 	/** Base path of the business-scoped API, e.g. {@code /api/v1/businesses/7}. */

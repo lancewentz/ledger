@@ -31,7 +31,7 @@ class SchemaMigrationTests {
 
 		assertThat(info.pending()).isEmpty();
 		assertThat(Arrays.stream(info.applied()).map(MigrationInfo::getVersion).map(Object::toString))
-			.containsExactly("1", "2", "3", "4", "6");
+			.containsExactly("1", "2", "3", "4", "6", "7");
 	}
 
 	@Test

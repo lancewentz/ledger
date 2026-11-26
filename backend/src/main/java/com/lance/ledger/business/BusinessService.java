@@ -1,5 +1,9 @@
 package com.lance.ledger.business;
 
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -14,22 +18,32 @@ import com.lance.ledger.common.Search;
 public class BusinessService {
 
 	private final BusinessRepository businesses;
+	private final MembershipRepository memberships;
+	private final MemberService members;
 
-	public BusinessService(BusinessRepository businesses) {
+	public BusinessService(BusinessRepository businesses, MembershipRepository memberships, MemberService members) {
 		this.businesses = businesses;
+		this.memberships = memberships;
+		this.members = members;
 	}
 
 	public Page<BusinessResponse> list(BusinessStatus status, String q, Pageable pageable) {
-		return businesses.search(status, Search.likePattern(q), pageable).map(BusinessResponse::from);
+		var page = businesses.search(status, Search.likePattern(q), pageable);
+		var counts = memberCounts(page.map(Business::getId).getContent());
+		return page.map(b -> BusinessResponse.from(b, counts.getOrDefault(b.getId(), 0L)));
 	}
 
 	public BusinessResponse get(long id) {
-		return BusinessResponse.from(find(id));
+		return toResponse(find(id));
 	}
 
+	/** Creates the business and its first business admin in one transaction, so A4 holds at commit. */
 	@Transactional
-	public BusinessResponse create(BusinessRequest request) {
-		return BusinessResponse.from(businesses.saveAndFlush(new Business(request.name().strip())));
+	public BusinessResponse create(BusinessCreateRequest request) {
+		var business = businesses.saveAndFlush(new Business(request.name().strip()));
+		members.invite(business.getId(), request.admin().email(), request.admin().displayName(),
+				MembershipRole.BUSINESS_ADMIN);
+		return toResponse(business);
 	}
 
 	@Transactional
@@ -37,7 +51,7 @@ public class BusinessService {
 		var business = find(id);
 		business.rename(request.name().strip());
 		businesses.flush();
-		return BusinessResponse.from(business);
+		return toResponse(business);
 	}
 
 	@Transactional
@@ -54,11 +68,23 @@ public class BusinessService {
 		var business = find(id);
 		business.setStatus(status);
 		businesses.flush();
-		return BusinessResponse.from(business);
+		return toResponse(business);
 	}
 
 	private Business find(long id) {
 		return businesses.findById(id).orElseThrow(() -> new NotFoundException("Business", id));
+	}
+
+	private BusinessResponse toResponse(Business business) {
+		return BusinessResponse.from(business, memberCounts(List.of(business.getId())).getOrDefault(business.getId(), 0L));
+	}
+
+	private Map<Long, Long> memberCounts(List<Long> businessIds) {
+		if (businessIds.isEmpty()) {
+			return Map.of();
+		}
+		return memberships.activeMembersPerBusiness(businessIds).stream()
+			.collect(Collectors.toMap(MembershipRepository.CountRow::getId, MembershipRepository.CountRow::getCount));
 	}
 
 }
