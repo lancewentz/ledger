@@ -1,14 +1,24 @@
 # Ledger — Double-Entry Accounting System
 
-**Design Document — v1.0**
+**Design Document — v1.1**
 **Author:** Lance
-**Status:** Approved for implementation
+**Status:** v1.0 approved and implemented through Phase 4. v1.1 (multiple businesses, roles, invitations) is a
+**draft awaiting review**.
+
+### Revision history
+
+| Version | Change |
+|---|---|
+| 1.0 | Single business, any logged-in user can do everything. |
+| 1.1 | Online app hosting many businesses: shared tables with `business_id` plus PostgreSQL row-level security; three roles (system admin, business admin, user); users can belong to several businesses; email invitations and password reset; business suspension. Phase 5 is split into 5a–5c. Changed sections: §1, §2, §3, §4, §5.2, §5.4 (new), §6.3, §6.4 (new), §7, §8, §9, §10, §11, §12. |
 
 ---
 
 ## 1. Purpose
 
-Ledger is a web-based double-entry bookkeeping application for a single small business. It records financial transactions as balanced journal entries and produces the standard financial reports (trial balance, balance sheet, income statement).
+Ledger is a web-based double-entry bookkeeping application for small businesses. One installation hosts many
+businesses, each with its own completely separate books. It records financial transactions as balanced journal entries
+and produces the standard financial reports (trial balance, balance sheet, income statement).
 
 This is also a **portfolio project**. The code should show modern, production-quality practices: clean architecture, strong typing, automated tests, containers, CI/CD, and cloud deployment. Clarity and correctness matter more than feature count.
 
@@ -19,14 +29,20 @@ This is also a **portfolio project**. The code should show modern, production-qu
 - View the general ledger for any account.
 - Produce a trial balance, balance sheet, and income statement.
 - Require authenticated users.
+- Host many businesses in one installation, with each business's books isolated from every other business, enforced
+  in the database as well as in the application (§5.4).
+- Three roles: system admin, business admin, user (§5.4). One person can belong to several businesses.
+- Onboard users by email invitation; let users reset a forgotten password by email.
 - Run locally with one command (`docker compose up`).
 - Run tests automatically on every push to GitHub.
 
 ### 1.2 Non-Goals (v1)
 - Multi-currency
-- Multi-company / multi-tenant
 - Tax, payroll, inventory, invoicing, AP/AR sub-ledgers
-- Role-based permissions beyond "logged in"
+- Self-service sign-up (system admins onboard businesses)
+- Permissions finer than the three roles (e.g. a read-only role; see §11)
+- System admins reading a business's books (they manage businesses and users only)
+- Single sign-on, multi-factor authentication, changing a user's email address
 - Period closing (planned stretch goal, see §11)
 
 ---
@@ -43,6 +59,9 @@ Read this section before writing any code.
 6. **Ask before** adding a dependency not listed in §3, changing the schema in §6, or changing the API contract in §7.
 7. Keep a `CLAUDE.md` at the repo root with build, test, and run commands and any conventions decided during development.
 8. Use conventional commit messages (`feat:`, `fix:`, `test:`, `docs:`, `chore:`).
+9. **Never trust a business id from a request body.** The business comes only from the URL path, after the access
+   check in §5.4. Every query on accounting data is scoped to that business, and row-level security (§6.4) backs this
+   up.
 
 ---
 
@@ -53,10 +72,11 @@ Read this section before writing any code.
 | Language (back end) | Java 21 (LTS) | Use records, `var`, and modern switch where they help readability |
 | Framework | Spring Boot 4.x (latest stable) | Spring Web, Spring Data JPA, Spring Security, Validation |
 | Build | Maven | Use the Maven wrapper (`./mvnw`) |
-| Database | PostgreSQL 16+ | |
+| Database | PostgreSQL 16+ | Row-level security for business isolation (§6.4) |
 | Migrations | Flyway | `src/main/resources/db/migration` |
 | API docs | springdoc-openapi | Swagger UI at `/swagger-ui.html` |
-| Auth | Spring Security + JWT | Stateless; BCrypt password hashing |
+| Auth | Spring Security + JWT | Stateless; BCrypt password hashing. JWTs are signed and verified with `spring-boot-starter-oauth2-resource-server` (Nimbus JOSE), HS256 |
+| Email | `spring-boot-starter-mail` (SMTP) | Invitations and password reset. Local development uses **Mailpit** (`axllent/mailpit`) in Compose to catch outgoing mail; tests use a fake sender |
 | Language (front end) | TypeScript (strict mode) | |
 | UI framework | React 18+ with Vite | |
 | Server state | TanStack Query | Data fetching and caching |
@@ -69,7 +89,7 @@ Read this section before writing any code.
 | End-to-end tests | Playwright | |
 | Containers | Docker, Docker Compose | |
 | CI | GitHub Actions | |
-| Hosting | AWS (Phase 8) | Details deferred; see §10 |
+| Hosting | AWS (Phase 8) | Details deferred; see §10. Production email needs a real SMTP service (e.g. Amazon SES) |
 
 ---
 
@@ -82,7 +102,7 @@ ledger/
 ├── CLAUDE.md
 ├── DESIGN.md                 # this file
 ├── README.md
-├── docker-compose.yml        # postgres + backend + frontend
+├── docker-compose.yml        # postgres + mailpit + backend + frontend
 ├── .github/workflows/ci.yml
 ├── backend/
 │   ├── pom.xml
@@ -93,7 +113,8 @@ ledger/
 │       │   ├── account/        # entity, repository, service, controller, DTOs
 │       │   ├── journal/        # entries + lines
 │       │   ├── report/         # trial balance, balance sheet, income statement
-│       │   ├── auth/           # users, JWT, security config
+│       │   ├── business/       # businesses, memberships, business context, system-admin endpoints
+│       │   ├── auth/           # users, login, JWT, security config, invitations, password reset, email
 │       │   └── common/         # error handling, money utils, paging
 │       ├── main/resources/
 │       │   ├── application.yml
@@ -108,6 +129,8 @@ ledger/
 │       ├── features/journal/
 │       ├── features/reports/
 │       ├── features/auth/
+│       ├── features/members/
+│       ├── features/admin/
 │       └── components/
 └── e2e/                        # Playwright tests
 ```
@@ -144,10 +167,65 @@ These rules must **never** be violated. Enforce each one in the service layer **
 | R6 | Lines may only post to **active** accounts. | Service |
 | R7 | An account with posted lines cannot be deleted; it can only be deactivated. | DB foreign key (RESTRICT) + service |
 | R8 | A reversal entry swaps every line's debit and credit, references the original, and an entry can be reversed **only once**. | Service + DB unique constraint |
-| R9 | Entry numbers are sequential and never reused. | DB sequence |
+| R9 | Entry numbers are sequential **per business**, start at 1, have no gaps, and are never reused. *(v1.0: one global sequence.)* | DB trigger + per-business counter (§6.4) |
+| R10 | An entry, its lines, the accounts they post to, an account's parent, and a reversal's original all belong to the **same business**. | DB composite foreign keys + service |
 
 ### 5.3 Correcting Mistakes
 There is no edit. To fix a posted entry, the user **reverses** it (which creates a mirror-image entry dated today, or a chosen date) and then posts a new, correct entry. This keeps a full audit trail. It is standard accounting practice and a deliberate design decision.
+
+### 5.4 Businesses, Users and Roles *(new in v1.1)*
+
+**Business.** A set of books: its own chart of accounts, journal and reports. Status is `ACTIVE` or `SUSPENDED`.
+
+**User.** A person with one login (email + password). Status:
+- `INVITED`: invited by email but has not set a password yet.
+- `ACTIVE`
+- `DEACTIVATED`: a system admin switched the user off everywhere.
+
+Users are never deleted, because journal entries record who posted them.
+
+**Membership.** Links a user to a business with a role. A user can have memberships in any number of businesses, with a
+different role in each. A membership can be deactivated, which removes the user from that business only.
+
+| Role | Scope | Can |
+|---|---|---|
+| **System admin** | The whole installation; no memberships | Onboard businesses (create one and invite its first business admin); rename, suspend and reactivate businesses; invite more system admins; deactivate and reactivate users globally; add a business admin to a business, or resend an invitation, to fix a lockout. **Cannot** read or change any business's books. |
+| **Business admin** | One business, through a membership | Everything a user can, plus: invite users and business admins to that business, change members' roles, deactivate and reactivate memberships, resend invitations. |
+| **User** | One business, through a membership | All accounting functions in that business: accounts, journal entries, reversals, ledger, reports. Can see the member list. Cannot change members. |
+
+Access rules:
+
+| # | Rule | Enforced In |
+|---|---|---|
+| A1 | Every request for a business's data must come from an `ACTIVE` user with an **active membership** in that business. Otherwise the response is **404**, so business ids can't be probed. | Service (per request) |
+| A2 | A **suspended** business rejects all requests for its data from its members with **403** `business-suspended`. Its data is kept unchanged. System admins can still manage it. | Service (per request) |
+| A3 | Business data is isolated: a database session sees only the rows of the business it was set to. | DB row-level security (§6.4) |
+| A4 | Every business has at least one **business admin** whose membership is active and whose user is not `DEACTIVATED`. Invited admins count, which is how a new business is created. Demoting, deactivating, or globally deactivating the last one fails with **409** `last-business-admin`. | Service (locks the business row) + DB deferred constraint trigger |
+| A5 | Once any system admin exists, at least one non-`DEACTIVATED` system admin remains. Breaking this fails with **409** `last-system-admin`. | Service + DB deferred constraint trigger |
+| A6 | A system admin account has **no memberships**. A person who also keeps books uses a second account with a different email. | Service + DB trigger |
+| A7 | Roles and statuses are checked **on every request** from the database, not read from the JWT. Deactivation and suspension take effect immediately. Changing or resetting a password invalidates all earlier tokens. | Service |
+
+Onboarding and passwords:
+- **Invitations.**
+  - Inviting an email with no account creates an `INVITED` user and emails them a one-time **activation link**. The
+    user opens it, sets a display name and password, and becomes `ACTIVE`.
+  - Inviting an email that already has an active account adds the membership straight away and sends a notification
+    email (no link).
+  - There are **no temporary passwords**.
+- **Forgot password.**
+  - The user enters an email; if an `ACTIVE` account exists, it gets a one-time **reset link**.
+  - The response is identical whether or not the account exists, so accounts can't be discovered this way.
+- **Tokens.**
+  - Random (32 bytes, URL-safe). Only a SHA-256 hash is stored.
+  - Single use. Activation links expire after **7 days**, reset links after **1 hour**.
+  - Issuing a new token of the same purpose for a user invalidates that user's older ones.
+- **Passwords.** 8–72 characters (BCrypt's limit is 72 bytes), no composition rules.
+- **The first system admin.**
+  - At startup, if no non-`DEACTIVATED` system admin exists and `LEDGER_BOOTSTRAP_ADMIN_EMAIL` is set, the app creates
+    that system admin and sends an activation link.
+  - Once one exists this does nothing, so restarts are harmless. It is also the operator's recovery path.
+  - No password ever appears in configuration, migrations or logs.
+  - The `dev` profile seeds a ready-to-use system admin instead.
 
 ---
 
@@ -243,6 +321,135 @@ A small-business chart of accounts:
 
 Plus one demo user (`demo` / `demo1234`) and about 10 sample journal entries so reports have data. Seed data loads **only** under the `dev` Spring profile.
 
+**v1.1 additions (dev profile only).** A dev seed that depends on schema migration `V<n>` is versioned
+`V<n>_1__...` in `db/seed`, so it runs right after `V<n>` and never collides with a later schema version.
+- V6 moves the V5 data into a business, renamed **Demo Company** by `V6_1`.
+- `V7_1` adds:
+  - `demo@ledger.local` / `demo1234`: the V5 demo user, now with an email; business admin of Demo Company and user in a
+    second business, **Second Company**, which has a few accounts and entries of its own.
+  - `admin@ledger.local` / `admin1234`: a system admin.
+  - `bookkeeper@ledger.local` / `bookkeeper1234`: a user in Demo Company only.
+
+### 6.4 Businesses, Users and Isolation (V6–V8) *(new in v1.1)*
+
+V1–V5 stay as they are. New migrations change them.
+
+**Existing data.**
+- If V6 finds existing accounts or entries (the dev seed, or anything posted before v1.1), it creates one business
+  named `Default Business`, assigns every existing row to it, and sets that business's entry counter to
+  `max(entry_number) + 1`.
+- On an empty database it creates nothing.
+- The V4 immutability triggers are disabled **only around the backfill `UPDATE`s** and re-enabled in the same
+  migration.
+
+```sql
+-- V6__tenancy.sql (Phase 5a), abridged
+CREATE TABLE business (
+    id                BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name              VARCHAR(100) NOT NULL,
+    status            VARCHAR(10)  NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','SUSPENDED')),
+    next_entry_number BIGINT       NOT NULL DEFAULT 1 CHECK (next_entry_number >= 1),   -- R9
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+
+-- account: business_id NOT NULL; codes unique per business; parent in the same business (R10)
+ALTER TABLE account ADD COLUMN business_id BIGINT REFERENCES business(id);   -- backfill, then SET NOT NULL
+--   UNIQUE (code)       -> UNIQUE (business_id, code)
+--   + UNIQUE (id, business_id)                       -- target for composite FKs
+--   FK parent_id        -> FOREIGN KEY (parent_id, business_id) REFERENCES account(id, business_id)
+
+-- journal_entry: business_id NOT NULL; numbering per business (R9); reversal in the same business (R10)
+--   entry_number: drop DEFAULT and UNIQUE -> UNIQUE (business_id, entry_number); DROP SEQUENCE journal_entry_number_seq
+--   + UNIQUE (id, business_id)
+--   FK reverses_entry_id -> FOREIGN KEY (reverses_entry_id, business_id) REFERENCES journal_entry(id, business_id)
+--   (UNIQUE (reverses_entry_id) stays: R8)
+--   idx_journal_entry_date -> INDEX (business_id, entry_date)
+
+-- journal_line: business_id copied from the entry so the DB can check R10
+--   FOREIGN KEY (entry_id,   business_id) REFERENCES journal_entry(id, business_id) ON DELETE RESTRICT
+--   FOREIGN KEY (account_id, business_id) REFERENCES account(id, business_id)       ON DELETE RESTRICT  -- R7
+
+-- R9: BEFORE INSERT trigger on journal_entry assigns the number, ignoring any value supplied:
+--   UPDATE business SET next_entry_number = next_entry_number + 1
+--    WHERE id = NEW.business_id RETURNING next_entry_number - 1 INTO NEW.entry_number;
+-- The row lock serializes postings within one business, and a rolled-back posting rolls back its number,
+-- so there are no gaps.
+
+-- Row-level security (A3)
+--   CREATE ROLE ledger_app NOLOGIN (only if it does not exist; roles are cluster-wide)
+--   GRANT SELECT, INSERT, UPDATE on all tables (and future tables via ALTER DEFAULT PRIVILEGES) to ledger_app.
+--     No DELETE: nothing in the app deletes rows. Nothing on flyway_schema_history.
+CREATE FUNCTION current_business_id() RETURNS BIGINT LANGUAGE sql STABLE AS
+  $$ SELECT NULLIF(current_setting('app.business_id', true), '')::BIGINT $$;
+--   ENABLE ROW LEVEL SECURITY on account, journal_entry, journal_line, each with
+--   POLICY business_isolation USING (business_id = current_business_id())
+--                             WITH CHECK (business_id = current_business_id())
+```
+
+**How the application uses row-level security.**
+- **The application never runs as the table owner.** Every pooled connection runs `SET ROLE ledger_app` when it is
+  opened (Hikari `connection-init-sql`).
+- **Flyway uses its own connection** as the owner, configured through `spring.flyway.user`/`password`. Phase 5a must
+  verify this works with the Testcontainers `@ServiceConnection` too.
+- **The business is set at the start of each business-scoped transaction** with
+  `set_config('app.business_id', :id, true)`, which lasts for the transaction only.
+- **If nothing set it, every accounting query returns no rows and every insert fails.** A missing scope fails closed;
+  it never leaks data.
+- **Which tables have row-level security.** `business`, `app_user`, `business_membership` and `user_token` don't,
+  because admin and login code must read them across businesses. Those queries are scoped in the service. None of that
+  code reads accounting tables.
+
+```sql
+-- V7__users_and_memberships.sql (Phase 5b), abridged
+ALTER TABLE app_user
+    ADD COLUMN email                  VARCHAR(254),          -- stored lower-case; backfill '<username>@ledger.local'
+    ADD COLUMN status                 VARCHAR(12)  NOT NULL DEFAULT 'ACTIVE'
+                                      CHECK (status IN ('INVITED','ACTIVE','DEACTIVATED')),
+    ADD COLUMN system_admin           BOOLEAN      NOT NULL DEFAULT FALSE,
+    ADD COLUMN credentials_changed_at TIMESTAMPTZ  NOT NULL DEFAULT now(),   -- A7: tokens issued earlier are rejected
+    ADD COLUMN updated_at             TIMESTAMPTZ  NOT NULL DEFAULT now();
+--   email: SET NOT NULL, UNIQUE, CHECK (email = lower(email))
+--   password_hash: DROP NOT NULL; CHECK (status <> 'ACTIVE' OR password_hash IS NOT NULL)
+--   DROP COLUMN username (login is by email)
+--   The Phase 3 placeholder user 'system' becomes DEACTIVATED (its entries keep their created_by).
+
+CREATE TABLE business_membership (
+    id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    business_id BIGINT      NOT NULL REFERENCES business(id),
+    user_id     BIGINT      NOT NULL REFERENCES app_user(id),
+    role        VARCHAR(16) NOT NULL CHECK (role IN ('BUSINESS_ADMIN','USER')),
+    active      BOOLEAN     NOT NULL DEFAULT TRUE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (business_id, user_id)
+);
+CREATE INDEX idx_membership_user ON business_membership(user_id);
+-- If V6 created 'Default Business', every existing non-system user becomes its BUSINESS_ADMIN.
+-- A4: deferred constraint triggers on business (INSERT), business_membership (INSERT/UPDATE) and
+--     app_user (UPDATE OF status) check that each affected business still has an admin.
+-- A5: deferred constraint trigger on app_user (UPDATE OF status, system_admin).
+-- A6: trigger on business_membership rejects rows for system admins.
+
+-- V8__user_tokens.sql (Phase 5c)
+CREATE TABLE user_token (
+    id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id     BIGINT      NOT NULL REFERENCES app_user(id),
+    purpose     VARCHAR(10) NOT NULL CHECK (purpose IN ('INVITE','RESET')),
+    token_hash  CHAR(64)    NOT NULL UNIQUE,      -- hex SHA-256 of the token sent by email
+    expires_at  TIMESTAMPTZ NOT NULL,
+    used_at     TIMESTAMPTZ,                      -- set when used or superseded
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_user_token_user ON user_token(user_id, purpose);
+```
+
+New SQLSTATEs to map in the error layer:
+- **R10 composite-FK violations → `23503`.** The service already rejects an `accountId`, `parentId` or reversal id
+  from another business exactly as it rejects an unknown id, because row-level security hides it. The database error
+  is only a backstop and maps to the same response.
+- **A4 and A5 triggers → `23514`,** with constraint `business_has_admin` or `system_has_admin`. Both map to 409.
+
 ---
 
 ## 7. REST API
@@ -250,18 +457,34 @@ Plus one demo user (`demo` / `demo1234`) and about 10 sample journal entries so 
 - Base path: `/api/v1`
 - JSON only. Money is sent as **strings** (`"1250.00"`) so precision is never lost in JSON number parsing.
 - Dates use ISO-8601 (`"2026-11-20"`).
-- All endpoints except `/auth/login` require `Authorization: Bearer <jwt>`.
+- **Authentication.**
+  - All endpoints except `/auth/login`, `/auth/activate`, `/auth/forgot-password` and `/auth/reset-password` require
+    `Authorization: Bearer <jwt>`.
+  - The JWT holds only the user id (`sub`), `iat` and `exp`. Expiry is configurable and defaults to 8 hours.
+  - Roles, memberships and statuses are read from the database on each request (A7).
 - List endpoints are paginated: `?page=0&size=20&sort=entryDate,desc`.
 - Errors use **RFC 9457 Problem Details** (Spring's `ProblemDetail`), with field-level validation errors in an `errors` array.
+- **Accounting endpoints are scoped to a business by path:** `/businesses/{businessId}/...` (A1, A2). *(v1.0 had no
+  prefix.)*
 
 ### 7.1 Auth
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/auth/login` | `{username, password}` → `{token, expiresAt, user}` |
-| GET | `/auth/me` | Current user |
+| POST | `/auth/login` | `{email, password}` → `{token, expiresAt, user, businesses}`. Any failure (wrong password, unknown, invited or deactivated user) is the same 401 |
+| GET | `/auth/me` | `{user, businesses}`. `user` = `{id, email, displayName, systemAdmin}`; `businesses` = the user's active memberships: `[{id, name, status, role}]` |
+| PUT | `/auth/me` | `{displayName}` |
+| POST | `/auth/change-password` | `{currentPassword, newPassword}`; invalidates earlier tokens and returns a new `{token, expiresAt}` |
+| POST | `/auth/activate` | `{token, displayName, password}` → same as login. Expired, used or unknown token → 422 `invalid-token` |
+| POST | `/auth/forgot-password` | `{email}` → always 202 with no body |
+| POST | `/auth/reset-password` | `{token, password}` → 204; invalidates earlier tokens. Bad token → 422 `invalid-token` |
+
+Links in emails point to the front end (`${LEDGER_APP_BASE_URL}/activate?token=…`, `/reset-password?token=…`). The
+front end posts the token to the API and serves those pages with `Referrer-Policy: no-referrer`.
 
 ### 7.2 Accounts
+
+All paths below are under `/businesses/{businessId}`.
 
 | Method | Path | Description |
 |---|---|---|
@@ -277,24 +500,26 @@ There is no DELETE (R7).
 
 **Example: create account**
 ```json
-POST /api/v1/accounts
+POST /api/v1/businesses/7/accounts
 { "code": "5400", "name": "Advertising Expense", "type": "EXPENSE", "description": null, "parentId": null }
 ```
 
 ### 7.3 Journal Entries
 
+All paths below are under `/businesses/{businessId}`.
+
 | Method | Path | Description |
 |---|---|---|
 | GET | `/journal-entries` | List. Filters: `from`, `to`, `accountId`, `q` |
 | GET | `/journal-entries/{id}` | Entry with lines |
-| POST | `/journal-entries` | Create and post (validated against R1–R6) |
+| POST | `/journal-entries` | Create and post (validated against R1–R6, R10) |
 | POST | `/journal-entries/{id}/reverse` | Create a reversing entry. Body: `{ "entryDate": "...", "description": "..." }` (both optional) |
 
 There is no PUT or DELETE (R5).
 
 **Example: post an entry**
 ```json
-POST /api/v1/journal-entries
+POST /api/v1/businesses/7/journal-entries
 {
   "entryDate": "2026-11-20",
   "description": "November office rent",
@@ -320,6 +545,8 @@ POST /api/v1/journal-entries
 
 ### 7.4 Reports
 
+All paths below are under `/businesses/{businessId}`.
+
 | Method | Path | Description |
 |---|---|---|
 | GET | `/reports/trial-balance?asOf=` | Each account with a debit or credit balance; totals must match |
@@ -328,16 +555,50 @@ POST /api/v1/journal-entries
 
 Each report response includes a `generatedAt` timestamp and a `balanced` boolean where it applies. If a report is ever out of balance, that is a bug, and a test must catch it.
 
-### 7.5 Status Codes
+### 7.5 Members (business admins) *(new in v1.1)*
+
+All paths below are under `/businesses/{businessId}`. Any member can `GET`; the rest need `BUSINESS_ADMIN` (else 403).
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/members` | List: `[{userId, email, displayName, role, active, userStatus}]`. Filters: `active`, `q` |
+| POST | `/members` | Invite `{email, displayName, role}` → 201. New email: `INVITED` user + activation email. Existing active user: membership added + notification email. Already an active member → 409. Inactive member → 409 (use `activate`). System-admin email → 422 (A6) |
+| PUT | `/members/{userId}` | `{role}` (A4) |
+| POST | `/members/{userId}/deactivate` | Deactivate the membership (A4) |
+| POST | `/members/{userId}/activate` | Reactivate the membership |
+| POST | `/members/{userId}/resend-invitation` | New activation link for an `INVITED` user; 409 otherwise |
+
+### 7.6 System administration *(new in v1.1)*
+
+All paths below are under `/admin` and need a system admin (else 403). None of them return accounting data.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/admin/businesses` | List: `[{id, name, status, memberCount, createdAt}]`. Filters: `status`, `q` |
+| POST | `/admin/businesses` | Onboard `{name, admin: {email, displayName}}` → 201. Creates the business and its first business admin membership (invited or existing user, as in §7.5) |
+| GET | `/admin/businesses/{id}` | One business |
+| PUT | `/admin/businesses/{id}` | `{name}` |
+| POST | `/admin/businesses/{id}/suspend` | Suspend (A2) |
+| POST | `/admin/businesses/{id}/reactivate` | Reactivate |
+| GET | `/admin/businesses/{id}/members` | Member list, as §7.5 |
+| POST | `/admin/businesses/{id}/admins` | Add a business admin `{email, displayName}` (lockout repair) |
+| POST | `/admin/businesses/{id}/members/{userId}/resend-invitation` | As §7.5 |
+| GET | `/admin/users` | List all users: `[{id, email, displayName, status, systemAdmin, businessCount}]`. Filters: `status`, `systemAdmin`, `q` |
+| POST | `/admin/users/{id}/deactivate` | Deactivate globally (A4, A5) |
+| POST | `/admin/users/{id}/activate` | Back to `ACTIVE` (or `INVITED` if it never set a password) |
+| POST | `/admin/system-admins` | Invite a system admin `{email, displayName}`. Existing email → 409 (A6) |
+
+### 7.7 Status Codes
 
 | Code | When |
 |---|---|
-| 200 / 201 | Success / created (with `Location` header) |
+| 200 / 201 / 202 / 204 | Success / created (with `Location` header) / accepted (forgot password) / no content |
 | 400 | Malformed JSON, bad parameter types |
-| 401 | Missing or invalid token |
-| 404 | Resource not found |
-| 409 | Conflict: duplicate account code, entry already reversed |
-| 422 | Business-rule violation (R1–R6) |
+| 401 | Missing, invalid or expired token; token issued before a password change; user deactivated |
+| 403 | Authenticated but not allowed: business suspended (A2), user calling a business-admin endpoint, non-system-admin calling `/admin` |
+| 404 | Resource not found, **or** a business the caller is not an active member of (A1). A system admin calling a business data endpoint also gets 404 |
+| 409 | Conflict: duplicate account code, entry already reversed, already a member, last business admin (A4), last system admin (A5) |
+| 422 | Business-rule violation (R1–R6, R10), invalid or expired email token |
 
 ---
 
@@ -347,16 +608,24 @@ Each report response includes a `generatedAt` timestamp and a `balanced` boolean
 
 | Route | Page |
 |---|---|
-| `/login` | Login form |
-| `/` | Dashboard: cash balance, month-to-date revenue/expense, 10 most recent entries |
-| `/accounts` | Chart of accounts table grouped by type; create/edit dialog; activate/deactivate |
-| `/accounts/:id` | Account ledger with date range and running balance |
-| `/journal` | Journal entry list with filters |
-| `/journal/new` | Journal entry form |
-| `/journal/:id` | Entry detail with a "Reverse" button |
-| `/reports/trial-balance` | Trial balance with as-of date |
-| `/reports/balance-sheet` | Balance sheet with as-of date |
-| `/reports/income-statement` | Income statement with date range |
+| `/login` | Login form, with a "Forgot password?" link |
+| `/forgot-password` | Email form; always shows "If an account exists, we sent a link" |
+| `/reset-password?token=` | New password form |
+| `/activate?token=` | Set display name and password |
+| `/` | After login: business picker. With one business, go straight to it; system admins go to `/admin` |
+| `/b/:businessId` | Dashboard: cash balance, month-to-date revenue/expense, 10 most recent entries |
+| `/b/:businessId/accounts` | Chart of accounts table grouped by type; create/edit dialog; activate/deactivate |
+| `/b/:businessId/accounts/:id` | Account ledger with date range and running balance |
+| `/b/:businessId/journal` | Journal entry list with filters |
+| `/b/:businessId/journal/new` | Journal entry form |
+| `/b/:businessId/journal/:id` | Entry detail with a "Reverse" button |
+| `/b/:businessId/reports/trial-balance` | Trial balance with as-of date |
+| `/b/:businessId/reports/balance-sheet` | Balance sheet with as-of date |
+| `/b/:businessId/reports/income-statement` | Income statement with date range |
+| `/b/:businessId/members` | Member list; invite, change role, deactivate, resend (actions shown to business admins only) |
+| `/admin/businesses`, `/admin/businesses/:id` | Business list, onboarding form, suspend/reactivate, members, add admin |
+| `/admin/users` | User list, deactivate/reactivate, invite system admin |
+| `/account` | Own display name and password |
 
 ### 8.2 Journal Entry Form (key UX)
 - Dynamic rows: account picker (searchable, active accounts only), debit, credit, memo.
@@ -368,6 +637,9 @@ Each report response includes a `generatedAt` timestamp and a `balanced` boolean
 ### 8.3 Conventions
 - One typed API client module; types match the back-end DTOs (consider generating them from the OpenAPI spec).
 - The JWT is kept in memory, with a refresh on page load via `/auth/me`. Logout clears it.
+- The header shows the current business name and a switcher when the user has more than one. Different browser tabs
+  can work in different businesses because the business is in the URL.
+- A 403 `business-suspended` shows a "This business is suspended" page instead of the business's screens.
 - Amounts are right-aligned with two decimals and thousands separators. Negative amounts in reports use parentheses.
 
 ---
@@ -376,12 +648,27 @@ Each report response includes a `generatedAt` timestamp and a `balanced` boolean
 
 | Level | Tooling | Must Cover |
 |---|---|---|
-| Unit | JUnit 5, AssertJ, Mockito | Every posting rule R1–R9; balance math by account type; report calculations |
-| Integration | Spring Boot Test + Testcontainers (PostgreSQL) | Each REST endpoint (happy path and errors); DB triggers reject bad raw SQL; auth required |
+| Unit | JUnit 5, AssertJ, Mockito | Every posting rule R1–R10; balance math by account type; report calculations; token generation and expiry |
+| Integration | Spring Boot Test + Testcontainers (PostgreSQL) | Each REST endpoint (happy path and errors); DB triggers reject bad raw SQL; auth required; **isolation** (below); access rules A1–A7; invitation and reset flows using a fake mail sender that records sent messages |
 | Front-end | Vitest + React Testing Library | Journal form balancing logic; money formatting |
-| End-to-end | Playwright | Log in → create account → post entry → see it in the trial balance → reverse it → balances return to prior values |
+| End-to-end | Playwright | Log in → create account → post entry → see it in the trial balance → reverse it → balances return to prior values. Plus: system admin onboards a business → invitation link (read from Mailpit's API) → activate → log in to that business |
 
-Target at least 80% line coverage on `journal` and `report` packages (JaCoCo).
+**Isolation tests (required).**
+- **Every business-scoped endpoint:** a member of business A calling it with business B's id, or with an id belonging
+  to B in a path or body, gets 404/422 and sees none of B's data.
+- **Raw SQL as `ledger_app`:**
+  - With no business set, the session sees zero rows.
+  - With business A set, it can't read or insert B's rows.
+  - A line, parent or reversal that crosses businesses is rejected by the composite foreign keys.
+- **Concurrency:**
+  - Two concurrent "demote the other admin" requests leave at least one admin (A4).
+  - Concurrent postings in one business get gapless numbers (R9).
+
+**Test data.** Each test creates its own business through a helper, so tests no longer share accounts or totals. The
+v1.0 workarounds (unique codes per test, future-year dates) are no longer needed for new tests.
+
+Target at least 80% line coverage on `journal` and `report` packages (JaCoCo). From Phase 5 on, also `business` and
+`auth`.
 
 ---
 
@@ -411,9 +698,51 @@ Complete in order. Each phase ends with passing tests and a commit.
 - Account ledger with running balance; trial balance; balance sheet; income statement.
 - **Done when:** tests prove that the trial balance always balances, the balance sheet always balances (including net income in equity), and reversals net to zero.
 
-### Phase 5 — Authentication
-- `app_user`, BCrypt, `/auth/login`, JWT filter; all other endpoints protected.
-- **Done when:** unauthenticated requests return 401 and tests use an authenticated helper.
+### Phase 5a — Businesses and Isolation *(v1.1)*
+- **Schema:** V6 (§6.4) with `business`, `business_id` columns, composite foreign keys, per-business numbering,
+  `ledger_app` role and row-level security; `V6_1` dev seed.
+- **Business context:**
+  - Requests to `/businesses/{businessId}/...` resolve and check the business (A1, A2).
+  - Each transaction sets `app.business_id`.
+  - Connections run as `ledger_app`; Flyway runs as the owner.
+- **Endpoints:** move §7.2–§7.4 under the business prefix, and add §7.6 business endpoints (`/admin/businesses` without
+  `admin` and members).
+- **Placeholders until 5b:**
+  - `/admin` is not yet protected.
+  - `PlaceholderCurrentUser` stays, and a placeholder membership check treats it as a member of every business.
+- **Tests:** update existing tests to create their own business.
+- **Done when:**
+  - The §9 isolation tests pass.
+  - R9 numbering is per business and gapless, including after a rolled-back posting.
+  - All earlier tests pass against the new paths.
+
+### Phase 5b — Authentication and Roles *(v1.1)*
+- **Schema:** V7 (§6.4) and the `V7_1` dev seed.
+- **Login:** BCrypt, `/auth/login`, `/auth/me`, `/auth/change-password`, `PUT /auth/me`, and a JWT filter backed by
+  Spring Security's resource server.
+- **Access:** real `CurrentUser` and membership check (A1–A7), and role checks.
+- **Endpoints:** §7.5 members, and the rest of §7.6. Invitations create `INVITED` users and memberships but **send no
+  email yet**.
+- **Done when:**
+  - Unauthenticated requests return 401, and tests use an authenticated helper.
+  - Tests cover the role matrix (user / business admin / system admin × each endpoint group).
+  - A4 and A5 hold, including under concurrency.
+  - A deactivated user's or membership's existing token is rejected on the next request.
+  - A password change invalidates older tokens.
+
+### Phase 5c — Invitations and Password Reset *(v1.1)*
+- **Schema:** V8 (§6.4).
+- **Email:** `spring-boot-starter-mail` and a Mailpit service in `docker-compose.yml` (SMTP 1025, web UI 8025).
+  Configuration: `LEDGER_MAIL_HOST`, `LEDGER_MAIL_PORT`, `LEDGER_MAIL_FROM`, `LEDGER_APP_BASE_URL`.
+- **Flows:** activation and notification emails for invitations; `/auth/activate`; `/auth/forgot-password`;
+  `/auth/reset-password`; resend-invitation endpoints; bootstrap system admin (`LEDGER_BOOTSTRAP_ADMIN_EMAIL`,
+  optional `LEDGER_BOOTSTRAP_ADMIN_NAME`).
+- **Done when:**
+  - Invite → email (captured by a fake sender in tests, visible in Mailpit locally) → activate → log in works.
+  - Forgot → reset → log in works.
+  - Expired, used and superseded tokens are rejected.
+  - The forgot-password response is identical for known and unknown emails.
+  - Bootstrap creates exactly one system admin and does nothing on later restarts.
 
 ### Phase 6 — Front End
 - Vite + React + TS + Tailwind scaffold; API client; all pages in §8.1.
@@ -432,6 +761,8 @@ Complete in order. Each phase ends with passing tests and a commit.
 - Infrastructure as code with Terraform (preferred) or AWS CDK.
 - GitHub Actions deploys from `main` using OIDC (no long-lived AWS keys in GitHub secrets).
 - Decide the specific services at the start of this phase, after checking current AWS free-tier terms.
+- Email through Amazon SES (or another SMTP provider), with a verified sending domain. The JWT signing secret and SMTP
+  credentials come from AWS Secrets Manager or SSM Parameter Store.
 - **Done when:** a public URL serves the app with demo data, and pushes to `main` deploy automatically.
 
 ---
@@ -442,10 +773,12 @@ Pick one or two. Each adds a résumé-relevant skill.
 
 1. **Period close:** fiscal periods table; closing entries move net income to Retained Earnings; no postings into closed periods.
 2. **Bank CSV import and reconciliation:** upload a bank statement, match transactions to ledger lines, flag unmatched items.
-3. **Audit event log:** publish domain events (`EntryPosted`, `EntryReversed`, `AccountDeactivated`) with Spring events, or Kafka for extra credit; store them in an append-only audit table.
+3. **Audit event log:** publish domain events (`EntryPosted`, `EntryReversed`, `AccountDeactivated`, and from v1.1 `MemberInvited`, `MemberDeactivated`, `BusinessSuspended`) with Spring events, or Kafka for extra credit; store them in an append-only audit table.
 4. **Report export:** PDF and CSV downloads.
 5. **Observability:** Micrometer metrics, structured JSON logs, OpenTelemetry tracing.
-6. **Roles:** `VIEWER` vs `BOOKKEEPER` permissions.
+6. **Read-only role:** a `VIEWER` membership role that can see but not post. *(v1.0 listed `VIEWER` vs `BOOKKEEPER`;
+   v1.1's three roles cover the rest.)*
+7. **Login hardening:** rate limiting on login and forgot-password, account lockout, MFA.
 
 ---
 
@@ -461,3 +794,9 @@ Pick one or two. Each adds a résumé-relevant skill.
 | Testcontainers over H2 | Tests run against real PostgreSQL, including triggers |
 | Stateless JWT auth | Simple horizontal scaling; standard for SPA + API |
 | Monorepo | One clone, one CI pipeline, atomic front-end/back-end changes |
+| Shared tables with `business_id` + PostgreSQL row-level security | One schema and one migration path for all businesses. RLS means a query that forgets its business filter returns nothing instead of another business's books |
+| Composite foreign keys `(id, business_id)` | The database itself rejects an entry that posts to another business's account |
+| Business in the URL, membership checked per request | Explicit and testable; tabs can work in different businesses; deactivation and suspension take effect immediately |
+| Per-business counter row for entry numbers | Each business numbers from 1 with no gaps; a sequence can't do per-business numbering and leaves gaps on rollback |
+| Email invitation links, no temporary passwords | Passwords are never emailed or chosen by anyone except the user |
+| 404 for other businesses' ids | Doesn't reveal which business ids exist |

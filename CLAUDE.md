@@ -35,7 +35,8 @@ Docker must be running for the tests (Testcontainers) and for Compose.
 - Hibernate `ddl-auto: validate`: the schema comes only from Flyway migrations in
   `backend/src/main/resources/db/migration`. Never edit a committed migration.
 - Seed data lives in `db/seed` (V5) and loads only under the `dev` profile (`application-dev.yml` adds that Flyway
-  location). New schema migrations go in `db/migration` starting at V6; never reuse V5.
+  location). New schema migrations go in `db/migration` starting at V6; never reuse V5. A dev seed that depends on
+  schema migration `V<n>` is named `V<n>_1__...` in `db/seed` (DESIGN.md §6.3).
 - DB triggers (V4) raise these SQLSTATEs, for mapping in the service/error layer: unbalanced or < 2 lines → `23514`
   (constraint `journal_entry_balanced` / `journal_entry_min_lines`, checked at **commit**); UPDATE/DELETE of journal
   rows → `23000`. R2/R3 CHECKs → `23514`; R7 → `23503`; R8 duplicate reversal → `23505`.
@@ -56,7 +57,7 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   Lists backed by a custom `@Query` must call `Search.requireSortable(pageable, ALLOWED)`: an unknown `?sort=`
   property otherwise reaches Hibernate and becomes a 500. `Search.likePattern(q)` builds the `?q=` LIKE pattern.
 - Current user: inject `auth.CurrentUser`. Until Phase 5 it is `PlaceholderCurrentUser`, which acts as an `app_user`
-  named `system` (created on first use, cannot log in). Phase 5 replaces it with the JWT principal.
+  named `system` (created on first use, cannot log in). Phase 5b replaces it with the JWT principal.
 - Journal: entities are `@Immutable`; after saving, `JournalService` runs `SET CONSTRAINTS ... IMMEDIATE` so the
   deferred balance triggers fail inside the request (as `DataIntegrityViolationException`), not at commit. Reversals are
   exempt from R6 (inactive accounts). "Today" comes from the injected `java.time.Clock` bean.
@@ -78,3 +79,6 @@ Docker must be running for the tests (Testcontainers) and for Compose.
 - [x] Phase 2: accounts API
 - [x] Phase 3: journal entries API
 - [x] Phase 4: ledger and reports API
+- [ ] Phase 5a: businesses and isolation (DESIGN.md v1.1: §5.4, §6.4)
+- [ ] Phase 5b: authentication and roles
+- [ ] Phase 5c: invitations and password reset (mail)
