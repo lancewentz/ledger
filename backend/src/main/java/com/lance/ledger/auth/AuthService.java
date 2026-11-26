@@ -14,6 +14,7 @@ import com.lance.ledger.auth.AuthDtos.MeResponse;
 import com.lance.ledger.auth.AuthDtos.MyBusiness;
 import com.lance.ledger.auth.AuthDtos.TokenResponse;
 import com.lance.ledger.auth.AuthDtos.UserResponse;
+import com.lance.ledger.auth.UserToken.Purpose;
 import com.lance.ledger.business.BusinessStatus;
 import com.lance.ledger.business.MembershipRepository;
 import com.lance.ledger.business.MembershipRole;
@@ -22,7 +23,7 @@ import com.lance.ledger.common.NotFoundException;
 import com.lance.ledger.common.UnauthorizedException;
 
 /**
- * Login, the current user, and password changes (DESIGN.md §7.1). Every failed login is the same 401, whether the
+ * Login, the current user, password changes, activation and password reset (DESIGN.md §7.1). Every failed login is the same 401, whether the
  * email is unknown, the password wrong, or the user invited or deactivated; an unknown email still costs one BCrypt
  * check so timing doesn't reveal which accounts exist.
  */
@@ -37,15 +38,21 @@ public class AuthService {
 	private final MembershipRepository memberships;
 	private final PasswordEncoder passwords;
 	private final TokenService tokens;
+	private final UserTokenService links;
+	private final AccountEmails emails;
+	private final MailOutbox outbox;
 	private final Clock clock;
 	private final String dummyHash;
 
 	public AuthService(AppUserRepository users, MembershipRepository memberships, PasswordEncoder passwords,
-			TokenService tokens, Clock clock) {
+			TokenService tokens, UserTokenService links, AccountEmails emails, MailOutbox outbox, Clock clock) {
 		this.users = users;
 		this.memberships = memberships;
 		this.passwords = passwords;
 		this.tokens = tokens;
+		this.links = links;
+		this.emails = emails;
+		this.outbox = outbox;
 		this.clock = clock;
 		this.dummyHash = passwords.encode(UUID.randomUUID().toString());
 	}
@@ -58,8 +65,46 @@ public class AuthService {
 			throw new UnauthorizedException("invalid-credentials", "Invalid email or password",
 					"The email or password is incorrect, or the account cannot log in.");
 		}
-		var token = tokens.issue(user);
-		return new LoginResponse(token.token(), token.expiresAt(), UserResponse.from(user), businessesOf(user));
+		return loggedIn(user);
+	}
+
+	/**
+	 * An invited user opens the activation link: sets a name and password, becomes ACTIVE, and is logged in. The
+	 * password is checked before the link is used up, so a rejected password doesn't burn the link.
+	 */
+	@Transactional
+	public LoginResponse activate(String token, String displayName, String password) {
+		checkPolicy(password);
+		var user = links.consume(token, Purpose.INVITE);
+		if (user.getStatus() != UserStatus.INVITED) {
+			throw UserTokenService.invalidToken();
+		}
+		user.activate(displayName.strip(), passwords.encode(password), clock.instant());
+		users.flush();
+		return loggedIn(user);
+	}
+
+	/**
+	 * Sends a reset link if {@code email} belongs to an ACTIVE user. Says nothing either way: the caller always gets
+	 * the same 202, and the email goes out in the background after commit.
+	 */
+	@Transactional
+	public void forgotPassword(String email) {
+		users.findByEmail(Emails.normalize(email))
+			.filter(user -> user.getStatus() == UserStatus.ACTIVE)
+			.ifPresent(user -> outbox.sendAfterCommit(emails.passwordReset(user, links.issue(user, Purpose.RESET))));
+	}
+
+	/** Sets a new password from a reset link; every earlier login token stops working (A7). */
+	@Transactional
+	public void resetPassword(String token, String password) {
+		checkPolicy(password);
+		var user = links.consume(token, Purpose.RESET);
+		if (user.getStatus() != UserStatus.ACTIVE) {
+			throw UserTokenService.invalidToken();
+		}
+		user.changePassword(passwords.encode(password), clock.instant());
+		users.flush();
 	}
 
 	public MeResponse me(long userId) {
@@ -98,6 +143,11 @@ public class AuthService {
 					"A password must be at least " + PASSWORD_MIN_CHARS + " characters and at most "
 							+ PASSWORD_MAX_BYTES + " bytes.");
 		}
+	}
+
+	private LoginResponse loggedIn(AppUser user) {
+		var token = tokens.issue(user);
+		return new LoginResponse(token.token(), token.expiresAt(), UserResponse.from(user), businessesOf(user));
 	}
 
 	private AppUser find(long userId) {

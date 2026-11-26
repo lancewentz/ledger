@@ -8,10 +8,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.lance.ledger.common.BusinessRuleException;
 import com.lance.ledger.common.ConflictException;
+import com.lance.ledger.common.NotFoundException;
 
 /**
  * Finding and creating users for invitations (DESIGN.md §5.4). An email with no account becomes an {@code INVITED}
- * user with no password. Phase 5c sends the activation email; until then invited users cannot log in.
+ * user with no password, who activates through the emailed link (see {@link Invitations}).
  */
 @Service
 public class UserService {
@@ -45,6 +46,10 @@ public class UserService {
 					normalized + " is deactivated. A system admin must reactivate the account first.");
 		}
 		return user;
+	}
+
+	public AppUser find(long id) {
+		return users.findById(id).orElseThrow(() -> new NotFoundException("User", id));
 	}
 
 	/** A new invited system admin. Any existing account with the email is a 409 (A6: separate accounts). */

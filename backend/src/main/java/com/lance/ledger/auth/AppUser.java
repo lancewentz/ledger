@@ -76,6 +76,13 @@ public class AppUser {
 		this.credentialsChangedAt = now.truncatedTo(ChronoUnit.MILLIS);
 	}
 
+	/** An invited user accepts: sets name and password and becomes ACTIVE (Phase 5c, {@code /auth/activate}). */
+	void activate(String displayName, String passwordHash, Instant now) {
+		this.displayName = displayName;
+		this.status = UserStatus.ACTIVE;
+		changePassword(passwordHash, now);
+	}
+
 	void rename(String displayName) {
 		this.displayName = displayName;
 	}

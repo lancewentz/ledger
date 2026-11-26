@@ -2,8 +2,8 @@
 
 **Design Document — v1.1**
 **Author:** Lance
-**Status:** v1.0 approved and implemented through Phase 4. v1.1 (multiple businesses, roles, invitations) is a
-**draft awaiting review**.
+**Status:** v1.0 implemented through Phase 4. v1.1 (multiple businesses, roles, invitations) approved and implemented
+through Phase 5c. Notes marked *as built* record where the implementation differs from the original text.
 
 ### Revision history
 
@@ -224,6 +224,8 @@ Onboarding and passwords:
   - At startup, if no non-`DEACTIVATED` system admin exists and `LEDGER_BOOTSTRAP_ADMIN_EMAIL` is set, the app creates
     that system admin and sends an activation link.
   - Once one exists this does nothing, so restarts are harmless. It is also the operator's recovery path.
+  - *(As built:)* if the configured email is a system admin who hasn't activated yet, a restart sends a fresh link,
+    so an expired bootstrap link is fixed by restarting.
   - No password ever appears in configuration, migrations or logs.
   - The `dev` profile seeds a ready-to-use system admin instead.
 
@@ -444,7 +446,8 @@ CREATE TABLE user_token (
     id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     user_id     BIGINT      NOT NULL REFERENCES app_user(id),
     purpose     VARCHAR(10) NOT NULL CHECK (purpose IN ('INVITE','RESET')),
-    token_hash  CHAR(64)    NOT NULL UNIQUE,      -- hex SHA-256 of the token sent by email
+    token_hash  VARCHAR(64) NOT NULL UNIQUE,      -- hex SHA-256 of the token (as built: VARCHAR, which Hibernate
+                                                  -- validates against a String; always exactly 64 characters)
     expires_at  TIMESTAMPTZ NOT NULL,
     used_at     TIMESTAMPTZ,                      -- set when used or superseded
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -599,6 +602,7 @@ All paths below are under `/admin` and need a system admin (else 403). None of t
 | GET | `/admin/users` | List all users: `[{id, email, displayName, status, systemAdmin, businessCount}]`. Filters: `status`, `systemAdmin`, `q` |
 | POST | `/admin/users/{id}/deactivate` | Deactivate globally (A4, A5) |
 | POST | `/admin/users/{id}/activate` | Back to `ACTIVE` (or `INVITED` if it never set a password) |
+| POST | `/admin/users/{id}/resend-invitation` | New activation link for any `INVITED` user, including an invited system admin; 409 otherwise *(added when built: otherwise an invited system admin whose link expired could not be repaired)* |
 | POST | `/admin/system-admins` | Invite a system admin `{email, displayName}`. Existing email → 409 (A6) |
 
 ### 7.7 Status Codes
@@ -757,6 +761,12 @@ Complete in order. Each phase ends with passing tests and a commit.
   - Expired, used and superseded tokens are rejected.
   - The forgot-password response is identical for known and unknown emails.
   - Bootstrap creates exactly one system admin and does nothing on later restarts.
+- *As built:*
+  - Emails go out only after the transaction commits, and on a background thread, so a rolled-back change never sends
+    a link and SMTP latency doesn't reveal through timing whether `forgot-password` found an account.
+  - A failed send is logged (without the link) and can be retried with resend or forgot-password.
+  - The mail health indicator is off, so an SMTP outage doesn't mark the application DOWN.
+  - An activation or reset request whose password breaks the rules (422) does not use up the link.
 
 ### Phase 6 — Front End
 - Vite + React + TS + Tailwind scaffold; API client; all pages in §8.1.

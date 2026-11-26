@@ -7,8 +7,9 @@ writing code.** Work one phase (§10) at a time and stop at the end of each phas
 
 | Task | Command (run from repo root unless noted) |
 |---|---|
-| Start PostgreSQL | `docker compose up -d --wait` |
-| Stop PostgreSQL | `docker compose stop` (`docker compose down -v` also wipes the data) |
+| Start PostgreSQL + Mailpit | `docker compose up -d --wait` |
+| Stop them | `docker compose stop` (`docker compose down -v` also wipes the data) |
+| Read emails the app sent | Mailpit UI http://localhost:8025 (invitation and reset links) |
 | Run backend | `cd backend; ./mvnw spring-boot:run` → http://localhost:8080/actuator/health |
 | Run backend with demo data | `cd backend; ./mvnw spring-boot:run "-Dspring-boot.run.profiles=dev"` (logins in DESIGN.md §6.3, e.g. `demo@ledger.local` / `demo1234`, system admin `admin@ledger.local` / `admin1234`) |
 | Run backend with a throwaway DB | `cd backend; ./mvnw spring-boot:test-run` (Testcontainers, no Compose needed) |
@@ -33,7 +34,10 @@ Docker must be running for the tests (Testcontainers) and for Compose.
 - Config is `application.yml`. DB connection comes from `LEDGER_DB_URL`, `LEDGER_DB_USERNAME` and `LEDGER_DB_PASSWORD`,
   with defaults that match Compose. `LEDGER_DB_PORT` changes the host port Compose publishes. `LEDGER_JWT_SECRET`
   (≥ 32 bytes) signs tokens; unset means a random key per start (logged as a warning). `LEDGER_JWT_EXPIRY` defaults
-  to `8h`.
+  to `8h`. Mail: `LEDGER_MAIL_HOST`/`LEDGER_MAIL_PORT` (default Mailpit `localhost:1025`), `LEDGER_MAIL_USERNAME`,
+  `LEDGER_MAIL_PASSWORD`, `LEDGER_MAIL_FROM`, `LEDGER_APP_BASE_URL` (front end; links in emails point there,
+  default `http://localhost:5173`). `LEDGER_BOOTSTRAP_ADMIN_EMAIL` (+ optional `LEDGER_BOOTSTRAP_ADMIN_NAME`) invites
+  the first system admin at startup when none exists.
 - Hibernate `ddl-auto: validate`: the schema comes only from Flyway migrations in
   `backend/src/main/resources/db/migration`. Never edit a committed migration.
 - Seed data lives in `db/seed` (V5) and loads only under the `dev` profile (`application-dev.yml` adds that Flyway
@@ -69,6 +73,14 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   (`AppUserRepository.lockRemainingSystemAdmins`). Keep that lock-then-count order for any new path that removes an
   admin.
 - Emails are stored lower-case (`auth.Emails.normalize`); the DB has `CHECK (email = lower(email))`.
+- **Email (Phase 5c).** Never call `JavaMailSender` directly: build an `OutgoingEmail` (texts in `auth.AccountEmails`)
+  and queue it with `auth.MailOutbox.sendAfterCommit`, which hands it to the `Mailer` (`SmtpMailer`, background thread,
+  logs failures) only after commit. One-time links come from `UserTokenService.issue`/`consume` (hash stored, single
+  use, newest-only, INVITE 7 days / RESET 1 hour; any bad link → 422 `invalid-token`). Invitations go through
+  `auth.Invitations` (activation link for INVITED users, notification for ACTIVE ones). Never log a link or token.
+- Tests never send real email: `TestcontainersConfiguration` registers `auth.RecordingMailer` as the primary
+  `Mailer`. Find a test's mail with `mailer.lastTo(email)` and its link with `RecordingMailer.tokenIn(mail)`. A test
+  that needs startup properties (like `BootstrapAdminTests`) gets its own context and therefore its own database.
 - Tests: each test creates its own business (`business.TestBusinesses.create(jdbc)`, `path(id)`) **with its own
   business admin** (`adminOf(jdbc, id)`; a business can't exist without one), so lists, totals and entry numbers start
   empty. API tests build `mvc = auth.TestAuth.mvcAs(context, userId)` (real token on every request through the real
@@ -116,4 +128,4 @@ Docker must be running for the tests (Testcontainers) and for Compose.
 - [x] Phase 4: ledger and reports API
 - [x] Phase 5a: businesses and isolation (DESIGN.md v1.1: §5.4, §6.4)
 - [x] Phase 5b: authentication and roles
-- [ ] Phase 5c: invitations and password reset (mail)
+- [x] Phase 5c: invitations and password reset (mail)

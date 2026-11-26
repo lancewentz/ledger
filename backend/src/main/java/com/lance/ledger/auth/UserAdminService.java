@@ -29,17 +29,21 @@ public class UserAdminService {
 			long businessCount) {
 	}
 
+	static final String SYSTEM_ADMIN_ROLE = "system administrator";
+
 	private final AppUserRepository users;
 	private final MembershipRepository memberships;
 	private final LastAdminGuard lastAdminGuard;
 	private final UserService userService;
+	private final Invitations invitations;
 
 	public UserAdminService(AppUserRepository users, MembershipRepository memberships, LastAdminGuard lastAdminGuard,
-			UserService userService) {
+			UserService userService, Invitations invitations) {
 		this.users = users;
 		this.memberships = memberships;
 		this.lastAdminGuard = lastAdminGuard;
 		this.userService = userService;
+		this.invitations = invitations;
 	}
 
 	public Page<UserSummary> list(UserStatus status, Boolean systemAdmin, String q, Pageable pageable) {
@@ -77,9 +81,20 @@ public class UserAdminService {
 		return summary(user);
 	}
 
+	/** A new invited system admin, who gets an activation link by email. */
 	@Transactional
 	public UserSummary inviteSystemAdmin(String email, String displayName) {
-		return summary(userService.inviteSystemAdmin(email, displayName));
+		var user = userService.inviteSystemAdmin(email, displayName);
+		invitations.notifyAdded(user, SYSTEM_ADMIN_ROLE);
+		return summary(user);
+	}
+
+	/** A fresh activation link for any invited user (lockout repair when a link expired); 409 if not invited. */
+	@Transactional
+	public UserSummary resendInvitation(long id) {
+		var user = find(id);
+		invitations.resend(user, user.isSystemAdmin() ? SYSTEM_ADMIN_ROLE : "your businesses");
+		return summary(user);
 	}
 
 	private AppUser find(long id) {

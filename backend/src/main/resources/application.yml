@@ -17,6 +17,12 @@ spring:
     open-in-view: false
   flyway:
     locations: classpath:db/migration
+  mail:
+    # Mailpit from docker-compose.yml locally; a real SMTP service (e.g. Amazon SES) when deployed.
+    host: ${LEDGER_MAIL_HOST:localhost}
+    port: ${LEDGER_MAIL_PORT:1025}
+    username: ${LEDGER_MAIL_USERNAME:}
+    password: ${LEDGER_MAIL_PASSWORD:}
   data:
     web:
       pageable:
@@ -28,8 +34,20 @@ ledger:
     # HS256 signing secret, at least 32 bytes. Blank = random per start (tokens die on restart); set it when deployed.
     secret: ${LEDGER_JWT_SECRET:}
     expiry: ${LEDGER_JWT_EXPIRY:8h}
+  mail:
+    from: ${LEDGER_MAIL_FROM:Ledger <no-reply@ledger.local>}
+    # The front end; links in emails point here.
+    app-base-url: ${LEDGER_APP_BASE_URL:http://localhost:5173}
+  bootstrap:
+    # When set and the installation has no system admin, this email is invited as the first one at startup.
+    admin-email: ${LEDGER_BOOTSTRAP_ADMIN_EMAIL:}
+    admin-name: ${LEDGER_BOOTSTRAP_ADMIN_NAME:System Admin}
 
 management:
+  health:
+    mail:
+      # An SMTP outage must not mark the whole application DOWN; failed sends are logged instead.
+      enabled: false
   endpoints:
     web:
       exposure:

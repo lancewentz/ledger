@@ -15,6 +15,8 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
 	/** {@code email} must already be lower-case (see {@link Emails#normalize}). */
 	Optional<AppUser> findByEmail(String email);
 
+	boolean existsBySystemAdminTrueAndStatusNot(UserStatus status);
+
 	/**
 	 * Filtered list for system admins. Null {@code status} or {@code systemAdmin} means "any". {@code pattern} is a
 	 * lower-case LIKE pattern with {@code !} as the escape character, matched against email and display name.

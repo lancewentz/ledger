@@ -18,6 +18,17 @@ public final class AuthDtos {
 	public record LoginRequest(@NotBlank String email, @NotBlank String password) {
 	}
 
+	/** {@code password} follows the same rules as a password change (422 {@code invalid-password}). */
+	public record ActivateRequest(@NotBlank String token, @NotBlank @Size(max = 100) String displayName,
+			@NotBlank String password) {
+	}
+
+	public record ForgotPasswordRequest(@NotBlank String email) {
+	}
+
+	public record ResetPasswordRequest(@NotBlank String token, @NotBlank String password) {
+	}
+
 	public record UpdateMeRequest(@NotBlank @Size(max = 100) String displayName) {
 	}
 

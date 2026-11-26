@@ -61,9 +61,18 @@ public class UserAdminController {
 		return service.activate(id);
 	}
 
+	@PostMapping("/users/{id}/resend-invitation")
+	@Operation(summary = "Send a new activation link",
+			description = "For a user who hasn't activated yet (e.g. the link expired); 409 otherwise. Earlier links "
+					+ "stop working.")
+	public UserSummary resendInvitation(@PathVariable long id) {
+		return service.resendInvitation(id);
+	}
+
 	@PostMapping("/system-admins")
 	@ResponseStatus(HttpStatus.CREATED)
-	@Operation(summary = "Invite a system admin", description = "The email must not have an account yet (409).")
+	@Operation(summary = "Invite a system admin",
+			description = "Emails an activation link. The email must not have an account yet (409).")
 	public UserSummary inviteSystemAdmin(@Valid @RequestBody AdminInviteRequest request) {
 		return service.inviteSystemAdmin(request.email(), request.displayName());
 	}

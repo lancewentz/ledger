@@ -95,6 +95,13 @@ public class BusinessAdminController {
 		return members.list(id, active, q);
 	}
 
+	@PostMapping("/{id}/members/{userId}/resend-invitation")
+	@Operation(summary = "Send a member a new activation link",
+			description = "For a member who hasn't activated yet; 409 otherwise.")
+	public MemberResponse resendInvitation(@PathVariable long id, @PathVariable long userId) {
+		return members.resendInvitation(id, userId);
+	}
+
 	@PostMapping("/{id}/admins")
 	@Operation(summary = "Make someone a business admin (lockout repair)",
 			description = "Adds or reactivates the person as an active business admin of the business.")

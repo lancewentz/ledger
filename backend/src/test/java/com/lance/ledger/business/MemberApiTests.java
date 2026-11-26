@@ -104,7 +104,7 @@ class MemberApiTests {
 			.andExpect(jsonPath("$.active").value(true))
 			.andExpect(jsonPath("$.userStatus").value("INVITED"));
 
-		// Invited users have no password yet, so they can't log in (activation arrives in Phase 5c).
+		// Invited users have no password until they activate through the emailed link, so they can't log in yet.
 		TestAuth.anonymousMvc(context).perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
 				.content("{\"email\": \"" + email + "\", \"password\": \"anything\"}"))
 			.andExpect(status().isUnauthorized());

@@ -53,7 +53,7 @@ class DevSeedDataTests {
 	@Test
 	void devProfileAppliesSeedMigrations() {
 		assertThat(Arrays.stream(flyway.info().applied()).map(MigrationInfo::getVersion).map(Object::toString))
-			.containsExactly("1", "2", "3", "4", "5", "6", "6.1", "7", "7.1");
+			.containsExactly("1", "2", "3", "4", "5", "6", "6.1", "7", "7.1", "8");
 	}
 
 	@Test

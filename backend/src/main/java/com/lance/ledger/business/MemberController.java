@@ -82,6 +82,13 @@ public class MemberController {
 		return service.deactivate(requireBusinessAdmin(), userId);
 	}
 
+	@PostMapping("/{userId}/resend-invitation")
+	@Operation(summary = "Send a new activation link (business admins)",
+			description = "For a member who hasn't activated yet; 409 otherwise. Earlier links stop working.")
+	public MemberResponse resendInvitation(@PathVariable long userId) {
+		return service.resendInvitation(requireBusinessAdmin(), userId);
+	}
+
 	@PostMapping("/{userId}/activate")
 	@Operation(summary = "Reactivate a membership (business admins)")
 	public MemberResponse activate(@PathVariable long userId) {

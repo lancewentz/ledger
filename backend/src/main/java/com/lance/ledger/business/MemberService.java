@@ -5,6 +5,7 @@ import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.lance.ledger.auth.Invitations;
 import com.lance.ledger.auth.UserService;
 import com.lance.ledger.common.ConflictException;
 import com.lance.ledger.common.NotFoundException;
@@ -23,13 +24,15 @@ public class MemberService {
 	private final BusinessRepository businesses;
 	private final UserService users;
 	private final LastAdminGuard lastAdminGuard;
+	private final Invitations invitations;
 
 	public MemberService(MembershipRepository memberships, BusinessRepository businesses, UserService users,
-			LastAdminGuard lastAdminGuard) {
+			LastAdminGuard lastAdminGuard, Invitations invitations) {
 		this.memberships = memberships;
 		this.businesses = businesses;
 		this.users = users;
 		this.lastAdminGuard = lastAdminGuard;
+		this.invitations = invitations;
 	}
 
 	public List<MemberResponse> list(long businessId, Boolean active, String q) {
@@ -45,11 +48,12 @@ public class MemberService {
 
 	/**
 	 * Adds a person to the business: a new email becomes an invited user, an existing account is added as it is. An
-	 * existing membership is a 409, whether active or not (an inactive one is reactivated with {@link #activate}).
+	 * existing membership is a 409, whether active or not (an inactive one is reactivated with {@link #activate}). The
+	 * person gets an activation link, or a notification if they already have a login.
 	 */
 	@Transactional
 	public MemberResponse invite(long businessId, String email, String displayName, MembershipRole role) {
-		requireBusiness(businessId);
+		var business = requireBusiness(businessId);
 		var user = users.findOrInviteMember(email, displayName);
 		var existing = memberships.findByBusinessIdAndUserId(businessId, user.getId());
 		if (existing.isPresent()) {
@@ -61,7 +65,17 @@ public class MemberService {
 									+ "instead.");
 		}
 		memberships.saveAndFlush(new Membership(businessId, user.getId(), role));
+		invitations.notifyAdded(user, business.getName());
 		return get(businessId, user.getId());
+	}
+
+	/** A fresh activation link for a member who hasn't activated yet; 409 {@code not-invited} otherwise. */
+	@Transactional
+	public MemberResponse resendInvitation(long businessId, long userId) {
+		var business = requireBusiness(businessId);
+		find(businessId, userId);
+		invitations.resend(users.find(userId), business.getName());
+		return get(businessId, userId);
 	}
 
 	/**
@@ -70,13 +84,14 @@ public class MemberService {
 	 */
 	@Transactional
 	public MemberResponse addAdmin(long businessId, String email, String displayName) {
-		requireBusiness(businessId);
+		var business = requireBusiness(businessId);
 		var user = users.findOrInviteMember(email, displayName);
 		var membership = memberships.findByBusinessIdAndUserId(businessId, user.getId())
 			.orElseGet(() -> new Membership(businessId, user.getId(), MembershipRole.BUSINESS_ADMIN));
 		membership.setRole(MembershipRole.BUSINESS_ADMIN);
 		membership.setActive(true);
 		memberships.saveAndFlush(membership);
+		invitations.notifyAdded(user, business.getName());
 		return get(businessId, user.getId());
 	}
 
@@ -114,10 +129,8 @@ public class MemberService {
 			.orElseThrow(() -> new NotFoundException("Member", userId));
 	}
 
-	private void requireBusiness(long businessId) {
-		if (!businesses.existsById(businessId)) {
-			throw new NotFoundException("Business", businessId);
-		}
+	private Business requireBusiness(long businessId) {
+		return businesses.findById(businessId).orElseThrow(() -> new NotFoundException("Business", businessId));
 	}
 
 }

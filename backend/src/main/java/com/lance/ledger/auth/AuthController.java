@@ -1,16 +1,21 @@
 package com.lance.ledger.auth;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.lance.ledger.auth.AuthDtos.ActivateRequest;
 import com.lance.ledger.auth.AuthDtos.ChangePasswordRequest;
+import com.lance.ledger.auth.AuthDtos.ForgotPasswordRequest;
 import com.lance.ledger.auth.AuthDtos.LoginRequest;
 import com.lance.ledger.auth.AuthDtos.LoginResponse;
 import com.lance.ledger.auth.AuthDtos.MeResponse;
+import com.lance.ledger.auth.AuthDtos.ResetPasswordRequest;
 import com.lance.ledger.auth.AuthDtos.TokenResponse;
 import com.lance.ledger.auth.AuthDtos.UpdateMeRequest;
 
@@ -19,7 +24,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 
-/** Login and the current user (DESIGN.md §7.1). Activation and password reset arrive in Phase 5c. */
+/** Login, the current user, activation and password reset (DESIGN.md §7.1). */
 @RestController
 @RequestMapping("/api/v1/auth")
 @Tag(name = "Auth")
@@ -36,6 +41,33 @@ public class AuthController {
 	@Operation(summary = "Log in", description = "Any failure is the same 401.")
 	public LoginResponse login(@Valid @RequestBody LoginRequest request) {
 		return service.login(request.email(), request.password());
+	}
+
+	@PostMapping("/activate")
+	@SecurityRequirements // public
+	@Operation(summary = "Activate an invited account",
+			description = "With the token from the invitation email: sets the name and password and logs in. An "
+					+ "invalid, expired or used token is 422 invalid-token.")
+	public LoginResponse activate(@Valid @RequestBody ActivateRequest request) {
+		return service.activate(request.token(), request.displayName(), request.password());
+	}
+
+	@PostMapping("/forgot-password")
+	@ResponseStatus(HttpStatus.ACCEPTED)
+	@SecurityRequirements // public
+	@Operation(summary = "Ask for a password reset link",
+			description = "Always 202 with no body, whether or not the account exists.")
+	public void forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
+		service.forgotPassword(request.email());
+	}
+
+	@PostMapping("/reset-password")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	@SecurityRequirements // public
+	@Operation(summary = "Set a new password from a reset link",
+			description = "Every earlier login token stops working. Bad token is 422 invalid-token.")
+	public void resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
+		service.resetPassword(request.token(), request.password());
 	}
 
 	@GetMapping("/me")
