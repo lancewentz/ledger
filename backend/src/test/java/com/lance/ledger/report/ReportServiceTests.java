@@ -30,10 +30,11 @@ import com.lance.ledger.report.ReportRepository.LedgerRow;
 class ReportServiceTests {
 
 	private static final LocalDate TODAY = LocalDate.of(2026, 11, 23);
+	private static final long BUSINESS = 3L;
 
 	ReportRepository reports = mock(ReportRepository.class);
 	AccountRepository accounts = mock(AccountRepository.class);
-	ReportService service = new ReportService(reports, accounts,
+	ReportService service = new ReportService(reports, accounts, () -> BUSINESS,
 			Clock.fixed(TODAY.atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC));
 
 	/**
@@ -172,7 +173,7 @@ class ReportServiceTests {
 	@Test
 	void ledgerRunsBalanceInNormalDirectionFromOpeningBalance() {
 		var account = account(4, "2000", AccountType.LIABILITY);
-		when(accounts.findById(4L)).thenReturn(Optional.of(account));
+		when(accounts.findByIdAndBusinessId(4L, BUSINESS)).thenReturn(Optional.of(account));
 		var from = LocalDate.of(2026, 11, 1);
 		when(reports.totalsBefore(4L, from))
 			.thenReturn(new BigDecimal[] { new BigDecimal("100.00"), new BigDecimal("600.00") });
@@ -192,7 +193,7 @@ class ReportServiceTests {
 	@Test
 	void ledgerWithoutFromStartsAtZero() {
 		var cash = account(1, "1000", AccountType.ASSET);
-		when(accounts.findById(1L)).thenReturn(Optional.of(cash));
+		when(accounts.findByIdAndBusinessId(1L, BUSINESS)).thenReturn(Optional.of(cash));
 		when(reports.ledgerRows(eq(1L), any(), any())).thenReturn(List.of(row(1, "10.00", "0.00")));
 
 		var ledger = service.ledger(1L, null, null);

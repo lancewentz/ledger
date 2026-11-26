@@ -3,6 +3,7 @@ package com.lance.ledger.journal;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -32,12 +33,13 @@ import com.lance.ledger.common.NotFoundException;
 class JournalServiceTests {
 
 	private static final long USER = 7L;
+	private static final long BUSINESS = 3L;
 	private static final LocalDate TODAY = LocalDate.of(2026, 11, 23);
 	private static final LocalDate DATE = LocalDate.of(2026, 11, 20);
 
 	JournalEntryRepository entries = mock(JournalEntryRepository.class);
 	AccountRepository accounts = mock(AccountRepository.class);
-	JournalService service = new JournalService(entries, accounts, () -> USER,
+	JournalService service = new JournalService(entries, accounts, () -> USER, () -> BUSINESS,
 			Clock.fixed(TODAY.atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC));
 
 	Account cash = account(1L, "1000", true);
@@ -46,7 +48,7 @@ class JournalServiceTests {
 
 	@BeforeEach
 	void stubs() {
-		when(accounts.findAllById(any())).thenReturn(List.of(cash, rent, closed));
+		when(accounts.findAllByBusinessIdAndIdIn(eq(BUSINESS), any())).thenReturn(List.of(cash, rent, closed));
 		when(entries.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
 	}
 
@@ -139,6 +141,8 @@ class JournalServiceTests {
 		order.verify(entries).checkBalanceConstraintsNow();
 
 		var saved = captor.getValue();
+		assertThat(saved.getBusinessId()).isEqualTo(BUSINESS);
+		assertThat(saved.getLines()).extracting(JournalLine::getBusinessId).containsOnly(BUSINESS);
 		assertThat(saved.getCreatedBy()).isEqualTo(USER);
 		assertThat(saved.getDescription()).isEqualTo("November rent");
 		assertThat(saved.getReference()).isNull();
@@ -153,7 +157,7 @@ class JournalServiceTests {
 	@Test
 	void reverseSwapsEveryLineAndDefaultsDateAndDescription() {
 		var original = original();
-		when(entries.findWithLinesById(10L)).thenReturn(Optional.of(original));
+		when(entries.findWithLinesByIdAndBusinessId(10L, BUSINESS)).thenReturn(Optional.of(original));
 
 		service.reverse(10L, null);
 
@@ -161,6 +165,7 @@ class JournalServiceTests {
 		verify(entries).saveAndFlush(captor.capture());
 		verify(entries).checkBalanceConstraintsNow();
 		var reversal = captor.getValue();
+		assertThat(reversal.getBusinessId()).isEqualTo(BUSINESS);
 		assertThat(reversal.getEntryDate()).isEqualTo(TODAY);
 		assertThat(reversal.getDescription()).startsWith("Reversal of entry #").endsWith(": November rent");
 		assertThat(reversal.getReference()).isEqualTo("CHK 1042");
@@ -177,7 +182,7 @@ class JournalServiceTests {
 
 	@Test
 	void reverseUsesGivenDateAndDescription() {
-		when(entries.findWithLinesById(10L)).thenReturn(Optional.of(original()));
+		when(entries.findWithLinesByIdAndBusinessId(10L, BUSINESS)).thenReturn(Optional.of(original()));
 
 		service.reverse(10L, new ReverseRequest(LocalDate.of(2026, 12, 1), " Wrong amount "));
 
@@ -189,10 +194,10 @@ class JournalServiceTests {
 
 	@Test
 	void reverseIsAllowedWhenAnAccountWasDeactivatedSincePosting() {
-		var original = new JournalEntry(DATE, "Closed account", null, null, USER);
+		var original = new JournalEntry(BUSINESS, DATE, "Closed account", null, null, USER);
 		original.addLine(3L, new BigDecimal("10.00"), new BigDecimal("0.00"), null);
 		original.addLine(1L, new BigDecimal("0.00"), new BigDecimal("10.00"), null);
-		when(entries.findWithLinesById(10L)).thenReturn(Optional.of(original));
+		when(entries.findWithLinesByIdAndBusinessId(10L, BUSINESS)).thenReturn(Optional.of(original));
 
 		var response = service.reverse(10L, null);
 
@@ -201,7 +206,7 @@ class JournalServiceTests {
 
 	@Test
 	void r8RejectsSecondReversal() {
-		when(entries.findWithLinesById(10L)).thenReturn(Optional.of(original()));
+		when(entries.findWithLinesByIdAndBusinessId(10L, BUSINESS)).thenReturn(Optional.of(original()));
 		when(entries.findReversalIdOf(10L)).thenReturn(Optional.of(11L));
 
 		assertThatThrownBy(() -> service.reverse(10L, null))
@@ -235,7 +240,7 @@ class JournalServiceTests {
 	}
 
 	private static JournalEntry original() {
-		var entry = new JournalEntry(DATE, "November rent", "CHK 1042", null, USER);
+		var entry = new JournalEntry(BUSINESS, DATE, "November rent", "CHK 1042", null, USER);
 		entry.addLine(1L, new BigDecimal("0.00"), new BigDecimal("1500.00"), null);
 		entry.addLine(2L, new BigDecimal("1500.00"), new BigDecimal("0.00"), null);
 		return entry;

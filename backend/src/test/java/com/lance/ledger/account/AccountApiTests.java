@@ -15,6 +15,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.UUID;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,17 +30,18 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.jayway.jsonpath.JsonPath;
 import com.lance.ledger.TestcontainersConfiguration;
+import com.lance.ledger.business.TestBusinesses;
 
 /**
- * Integration tests for every §7.2 endpoint except the ledger (Phase 4), against real PostgreSQL. The database is
- * shared and journal rows can never be deleted, so each test uses account codes with its own random prefix.
+ * Integration tests for every §7.2 endpoint except the ledger, against real PostgreSQL. Each test works in its own new
+ * business; codes also keep a random prefix so searches stay specific. Cross-business behavior is in
+ * {@code BusinessIsolationApiTests}.
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest
 @AutoConfigureMockMvc
 class AccountApiTests {
 
-	private static final String ACCOUNTS = "/api/v1/accounts";
 	private static final String PROBLEMS = "https://ledger.example/problems/";
 
 	@Autowired
@@ -52,20 +54,30 @@ class AccountApiTests {
 	TransactionTemplate tx;
 
 	String prefix;
+	long business;
+	String accounts;
 
 	@BeforeEach
-	void uniquePrefix() {
+	void ownBusiness() {
 		prefix = UUID.randomUUID().toString().substring(0, 8);
+		business = TestBusinesses.create(jdbc);
+		accounts = TestBusinesses.path(business) + "/accounts";
+		TestBusinesses.enter(business);
+	}
+
+	@AfterEach
+	void leaveBusiness() {
+		TestBusinesses.exit();
 	}
 
 	// --- create ------------------------------------------------------------------------------------------------------
 
 	@Test
 	void createReturns201WithLocationAndZeroBalance() throws Exception {
-		mvc.perform(post(ACCOUNTS).contentType(MediaType.APPLICATION_JSON)
+		mvc.perform(post(accounts).contentType(MediaType.APPLICATION_JSON)
 				.content(body(prefix + "-5400", "  Advertising Expense ", "EXPENSE", "Ads", null)))
 			.andExpect(status().isCreated())
-			.andExpect(header().string("Location", matchesPattern(".*" + ACCOUNTS + "/\\d+$")))
+			.andExpect(header().string("Location", matchesPattern(".*" + accounts + "/\\d+$")))
 			.andExpect(jsonPath("$.id").isNumber())
 			.andExpect(jsonPath("$.code").value(prefix + "-5400"))
 			.andExpect(jsonPath("$.name").value("Advertising Expense"))
@@ -84,7 +96,7 @@ class AccountApiTests {
 		var result = createRaw(prefix + "-1", "Cash", "ASSET", null).andReturn();
 		long id = idOf(result.getResponse().getContentAsString());
 		var location = result.getResponse().getHeader("Location");
-		assertThat(location).endsWith(ACCOUNTS + "/" + id);
+		assertThat(location).endsWith(accounts + "/" + id);
 
 		mvc.perform(get(location)).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(id));
 	}
@@ -101,7 +113,7 @@ class AccountApiTests {
 
 	@Test
 	void invalidFieldsReturn400WithErrorsArray() throws Exception {
-		mvc.perform(post(ACCOUNTS).contentType(MediaType.APPLICATION_JSON)
+		mvc.perform(post(accounts).contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{"code": "has space", "name": "", "type": null, "description": "%s"}
 						""".formatted("x".repeat(501))))
@@ -118,7 +130,7 @@ class AccountApiTests {
 	@Test
 	void unknownTypeOrMalformedJsonReturns400() throws Exception {
 		createRaw(prefix + "-1", "Cash", "CASH", null).andExpect(status().isBadRequest());
-		mvc.perform(post(ACCOUNTS).contentType(MediaType.APPLICATION_JSON).content("{not json"))
+		mvc.perform(post(accounts).contentType(MediaType.APPLICATION_JSON).content("{not json"))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.status").value(400));
 	}
@@ -148,7 +160,7 @@ class AccountApiTests {
 
 	@Test
 	void getUnknownAccountReturns404ProblemDetail() throws Exception {
-		mvc.perform(get(ACCOUNTS + "/" + Long.MAX_VALUE))
+		mvc.perform(get(accounts + "/" + Long.MAX_VALUE))
 			.andExpect(status().isNotFound())
 			.andExpect(header().string("Content-Type", "application/problem+json"))
 			.andExpect(jsonPath("$.type").value(PROBLEMS + "not-found"))
@@ -157,7 +169,7 @@ class AccountApiTests {
 
 	@Test
 	void nonNumericIdReturns400() throws Exception {
-		mvc.perform(get(ACCOUNTS + "/abc")).andExpect(status().isBadRequest());
+		mvc.perform(get(accounts + "/abc")).andExpect(status().isBadRequest());
 	}
 
 	@Test
@@ -167,11 +179,11 @@ class AccountApiTests {
 		postEntry(cash, revenue, "1500.00");
 		postEntry(revenue, cash, "250.25");
 
-		mvc.perform(get(ACCOUNTS + "/" + cash))
+		mvc.perform(get(accounts + "/" + cash))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.hasPostings").value(true))
 			.andExpect(jsonPath("$.balance").value("1249.75"));
-		mvc.perform(get(ACCOUNTS + "/" + revenue))
+		mvc.perform(get(accounts + "/" + revenue))
 			.andExpect(jsonPath("$.balance").value("1249.75"));
 	}
 
@@ -182,7 +194,7 @@ class AccountApiTests {
 		long id = create(prefix + "-1", "Cash", "ASSET", null);
 		long parent = create(prefix + "-2", "Liabilities", "LIABILITY", null);
 
-		mvc.perform(put(ACCOUNTS + "/" + id).contentType(MediaType.APPLICATION_JSON)
+		mvc.perform(put(accounts + "/" + id).contentType(MediaType.APPLICATION_JSON)
 				.content(body(prefix + "-3", "Credit Card", "LIABILITY", "Visa", parent)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.code").value(prefix + "-3"))
@@ -255,29 +267,29 @@ class AccountApiTests {
 	void deactivateAndReactivate() throws Exception {
 		long id = create(prefix + "-1", "Cash", "ASSET", null);
 
-		mvc.perform(post(ACCOUNTS + "/" + id + "/deactivate"))
+		mvc.perform(post(accounts + "/" + id + "/deactivate"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.active").value(false));
-		mvc.perform(get(ACCOUNTS + "/" + id)).andExpect(jsonPath("$.active").value(false));
-		mvc.perform(post(ACCOUNTS + "/" + id + "/deactivate")).andExpect(jsonPath("$.active").value(false));
+		mvc.perform(get(accounts + "/" + id)).andExpect(jsonPath("$.active").value(false));
+		mvc.perform(post(accounts + "/" + id + "/deactivate")).andExpect(jsonPath("$.active").value(false));
 
-		mvc.perform(post(ACCOUNTS + "/" + id + "/activate"))
+		mvc.perform(post(accounts + "/" + id + "/activate"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.active").value(true));
 	}
 
 	@Test
 	void activateUnknownAccountReturns404() throws Exception {
-		mvc.perform(post(ACCOUNTS + "/" + Long.MAX_VALUE + "/activate")).andExpect(status().isNotFound());
-		mvc.perform(post(ACCOUNTS + "/" + Long.MAX_VALUE + "/deactivate")).andExpect(status().isNotFound());
+		mvc.perform(post(accounts + "/" + Long.MAX_VALUE + "/activate")).andExpect(status().isNotFound());
+		mvc.perform(post(accounts + "/" + Long.MAX_VALUE + "/deactivate")).andExpect(status().isNotFound());
 	}
 
 	@Test
 	void thereIsNoDelete() throws Exception {
 		long id = create(prefix + "-1", "Cash", "ASSET", null);
 
-		mvc.perform(delete(ACCOUNTS + "/" + id)).andExpect(status().isMethodNotAllowed());
-		mvc.perform(get(ACCOUNTS + "/" + id)).andExpect(status().isOk());
+		mvc.perform(delete(accounts + "/" + id)).andExpect(status().isMethodNotAllowed());
+		mvc.perform(get(accounts + "/" + id)).andExpect(status().isOk());
 	}
 
 	// --- list --------------------------------------------------------------------------------------------------------
@@ -288,7 +300,7 @@ class AccountApiTests {
 		create(prefix + "-1", "Alpha", "ASSET", null);
 		create(prefix + "-2", "Beta", "ASSET", null);
 
-		mvc.perform(get(ACCOUNTS).param("q", prefix).param("size", "2"))
+		mvc.perform(get(accounts).param("q", prefix).param("size", "2"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.content", hasSize(2)))
 			.andExpect(jsonPath("$.content[0].code").value(prefix + "-1"))
@@ -299,7 +311,7 @@ class AccountApiTests {
 			.andExpect(jsonPath("$.totalElements").value(3))
 			.andExpect(jsonPath("$.totalPages").value(2));
 
-		mvc.perform(get(ACCOUNTS).param("q", prefix).param("sort", "name,desc"))
+		mvc.perform(get(accounts).param("q", prefix).param("sort", "name,desc"))
 			.andExpect(jsonPath("$.content[0].name").value("Gamma"));
 	}
 
@@ -308,17 +320,17 @@ class AccountApiTests {
 		create(prefix + "-1000", "Cash", "ASSET", null);
 		long inactive = create(prefix + "-1500", "Old Equipment", "ASSET", null);
 		create(prefix + "-5000", "Rent Expense", "EXPENSE", null);
-		mvc.perform(post(ACCOUNTS + "/" + inactive + "/deactivate")).andExpect(status().isOk());
+		mvc.perform(post(accounts + "/" + inactive + "/deactivate")).andExpect(status().isOk());
 
-		mvc.perform(get(ACCOUNTS).param("q", prefix).param("type", "ASSET"))
+		mvc.perform(get(accounts).param("q", prefix).param("type", "ASSET"))
 			.andExpect(jsonPath("$.totalElements").value(2));
-		mvc.perform(get(ACCOUNTS).param("q", prefix).param("type", "ASSET").param("active", "true"))
+		mvc.perform(get(accounts).param("q", prefix).param("type", "ASSET").param("active", "true"))
 			.andExpect(jsonPath("$.totalElements").value(1))
 			.andExpect(jsonPath("$.content[0].code").value(prefix + "-1000"));
-		mvc.perform(get(ACCOUNTS).param("q", prefix).param("active", "false"))
+		mvc.perform(get(accounts).param("q", prefix).param("active", "false"))
 			.andExpect(jsonPath("$.totalElements").value(1))
 			.andExpect(jsonPath("$.content[0].active").value(false));
-		mvc.perform(get(ACCOUNTS).param("q", prefix.toUpperCase() + "-5000"))
+		mvc.perform(get(accounts).param("q", prefix.toUpperCase() + "-5000"))
 			.andExpect(jsonPath("$.totalElements").value(1));
 	}
 
@@ -327,20 +339,20 @@ class AccountApiTests {
 		create(prefix + "-1", "Unique " + prefix + " Name", "ASSET", null);
 		create(prefix + "-2", "100% " + prefix, "ASSET", null);
 
-		mvc.perform(get(ACCOUNTS).param("q", "UNIQUE " + prefix.toUpperCase()))
+		mvc.perform(get(accounts).param("q", "UNIQUE " + prefix.toUpperCase()))
 			.andExpect(jsonPath("$.totalElements").value(1));
-		mvc.perform(get(ACCOUNTS).param("q", "100% " + prefix))
+		mvc.perform(get(accounts).param("q", "100% " + prefix))
 			.andExpect(jsonPath("$.totalElements").value(1))
 			.andExpect(jsonPath("$.content[0].code").value(prefix + "-2"));
-		mvc.perform(get(ACCOUNTS).param("q", "%" + prefix.substring(0, 4) + "_" + prefix.substring(5)))
+		mvc.perform(get(accounts).param("q", "%" + prefix.substring(0, 4) + "_" + prefix.substring(5)))
 			.andExpect(jsonPath("$.totalElements").value(0));
 	}
 
 	@Test
 	void badListParametersReturn400() throws Exception {
-		mvc.perform(get(ACCOUNTS).param("type", "CASH")).andExpect(status().isBadRequest());
-		mvc.perform(get(ACCOUNTS).param("active", "maybe")).andExpect(status().isBadRequest());
-		mvc.perform(get(ACCOUNTS).param("sort", "nope"))
+		mvc.perform(get(accounts).param("type", "CASH")).andExpect(status().isBadRequest());
+		mvc.perform(get(accounts).param("active", "maybe")).andExpect(status().isBadRequest());
+		mvc.perform(get(accounts).param("sort", "nope"))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.type").value(PROBLEMS + "invalid-parameter"));
 	}
@@ -358,7 +370,7 @@ class AccountApiTests {
 	}
 
 	private ResultActions createRaw(String code, String name, String type, Long parentId) throws Exception {
-		return mvc.perform(post(ACCOUNTS).contentType(MediaType.APPLICATION_JSON)
+		return mvc.perform(post(accounts).contentType(MediaType.APPLICATION_JSON)
 				.content(body(code, name, type, null, parentId)));
 	}
 
@@ -369,7 +381,7 @@ class AccountApiTests {
 	}
 
 	private ResultActions putAccount(long id, String json) throws Exception {
-		return mvc.perform(put(ACCOUNTS + "/" + id).contentType(MediaType.APPLICATION_JSON).content(json));
+		return mvc.perform(put(accounts + "/" + id).contentType(MediaType.APPLICATION_JSON).content(json));
 	}
 
 	private static long idOf(String json) {
@@ -377,8 +389,8 @@ class AccountApiTests {
 	}
 
 	/**
-	 * Posts a balanced two-line entry with raw SQL (the journal API arrives in Phase 3), in one transaction so the
-	 * deferred balance trigger sees both lines.
+	 * Posts a balanced two-line entry with raw SQL in this test's business, in one transaction so the deferred balance
+	 * trigger sees both lines (and so row-level security knows the business).
 	 */
 	private void postEntry(long debitAccount, long creditAccount, String amount) {
 		var value = new BigDecimal(amount);
@@ -387,12 +399,12 @@ class AccountApiTests {
 					"INSERT INTO app_user (username, password_hash, display_name) VALUES (?, 'x', 'Test') "
 							+ "ON CONFLICT (username) DO UPDATE SET display_name = EXCLUDED.display_name RETURNING id",
 					Long.class, "acct-test-" + prefix);
-			Long entryId = jdbc.queryForObject(
-					"INSERT INTO journal_entry (entry_date, description, created_by) VALUES (?, 'test', ?) RETURNING id",
-					Long.class, LocalDate.of(2026, 11, 20), userId);
-			jdbc.update("INSERT INTO journal_line (entry_id, line_number, account_id, debit, credit) "
-					+ "VALUES (?, 1, ?, ?, 0.00), (?, 2, ?, 0.00, ?)",
-					entryId, debitAccount, value, entryId, creditAccount, value);
+			Long entryId = jdbc.queryForObject("INSERT INTO journal_entry (business_id, entry_date, description, "
+					+ "created_by) VALUES (?, ?, 'test', ?) RETURNING id", Long.class, business,
+					LocalDate.of(2026, 11, 20), userId);
+			jdbc.update("INSERT INTO journal_line (business_id, entry_id, line_number, account_id, debit, credit) "
+					+ "VALUES (?, ?, 1, ?, ?, 0.00), (?, ?, 2, ?, 0.00, ?)",
+					business, entryId, debitAccount, value, business, entryId, creditAccount, value);
 		});
 	}
 

@@ -6,6 +6,10 @@ spring:
     url: ${LEDGER_DB_URL:jdbc:postgresql://localhost:5432/ledger}
     username: ${LEDGER_DB_USERNAME:ledger}
     password: ${LEDGER_DB_PASSWORD:ledger}
+    hikari:
+      # The app works as ledger_app (created by V6), which row-level security applies to. Flyway runs as the owner on
+      # its own connection (business.BusinessConfig). DESIGN.md §6.4.
+      connection-init-sql: SET ROLE ledger_app
   jpa:
     # Schema is owned by Flyway; Hibernate only checks that entities match it.
     hibernate:

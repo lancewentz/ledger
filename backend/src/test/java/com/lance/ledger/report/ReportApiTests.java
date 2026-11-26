@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.UUID;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,9 +24,11 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.lance.ledger.TestcontainersConfiguration;
 import com.lance.ledger.account.AccountType;
+import com.lance.ledger.business.TestBusinesses;
 import com.lance.ledger.journal.JournalEntryRequest;
 import com.lance.ledger.journal.JournalLineRequest;
 import com.lance.ledger.journal.JournalService;
@@ -33,15 +36,14 @@ import com.lance.ledger.journal.ReverseRequest;
 
 /**
  * Phase 4 acceptance (DESIGN.md §10): the trial balance and balance sheet always balance, and reversals net to zero.
- * The database is shared with other test classes and journal rows are permanent, so global totals include their data
- * too; per-account assertions only look at this test's own accounts (random code prefix).
+ * Each test works in its own new business, so reports contain only that test's postings. Services are called directly
+ * with the business in scope, as the access check would set it for a request.
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest
 @AutoConfigureMockMvc
 class ReportApiTests {
 
-	private static final String REPORTS = "/api/v1/reports";
 	private static final String PROBLEMS = "https://ledger.example/problems/";
 
 	@Autowired
@@ -56,11 +58,26 @@ class ReportApiTests {
 	@Autowired
 	ReportService reports;
 
+	@Autowired
+	TransactionTemplate tx;
+
 	String prefix;
+	long business;
+	String reportsPath;
+	String accountsPath;
 
 	@BeforeEach
-	void uniquePrefix() {
+	void ownBusiness() {
 		prefix = UUID.randomUUID().toString().substring(0, 8);
+		business = TestBusinesses.create(jdbc);
+		reportsPath = TestBusinesses.path(business) + "/reports";
+		accountsPath = TestBusinesses.path(business) + "/accounts";
+		TestBusinesses.enter(business);
+	}
+
+	@AfterEach
+	void leaveBusiness() {
+		TestBusinesses.exit();
 	}
 
 	/** One side of a posted line, kept by the test to compute expected balances independently of the app. */
@@ -178,7 +195,7 @@ class ReportApiTests {
 		assertThat(amounts(reports.balanceSheet(after).assets())).doesNotContainKey(cash);
 		assertThat(amounts(reports.incomeStatement(date, after).revenue())).doesNotContainKey(revenue);
 
-		mvc.perform(get("/api/v1/accounts/" + cash + "/ledger"))
+		mvc.perform(get(accountsPath + "/" + cash + "/ledger"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.lines", hasSize(2)))
 			.andExpect(jsonPath("$.lines[0].balance").value("250.75"))
@@ -197,7 +214,7 @@ class ReportApiTests {
 		post(LocalDate.of(2033, 3, 10), cash, loan, "50.50"); // borrow: loan +50.50
 		post(LocalDate.of(2033, 4, 10), loan, cash, "100.00"); // repay: loan -100
 
-		mvc.perform(get("/api/v1/accounts/" + loan + "/ledger").param("from", "2033-02-01").param("to", "2033-03-31"))
+		mvc.perform(get(accountsPath + "/" + loan + "/ledger").param("from", "2033-02-01").param("to", "2033-03-31"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.accountId").value(loan))
 			.andExpect(jsonPath("$.code").value(prefix + "-2100"))
@@ -217,25 +234,25 @@ class ReportApiTests {
 			.andExpect(jsonPath("$.totalCredits").value("50.50"))
 			.andExpect(jsonPath("$.closingBalance").value("750.50"));
 
-		mvc.perform(get("/api/v1/accounts/" + loan + "/ledger"))
+		mvc.perform(get(accountsPath + "/" + loan + "/ledger"))
 			.andExpect(jsonPath("$.openingBalance").value("0.00"))
 			.andExpect(jsonPath("$.lines", hasSize(4)))
 			.andExpect(jsonPath("$.closingBalance").value("650.50"));
 		// The cash side runs in its own (debit) direction.
-		mvc.perform(get("/api/v1/accounts/" + cash + "/ledger"))
+		mvc.perform(get(accountsPath + "/" + cash + "/ledger"))
 			.andExpect(jsonPath("$.closingBalance").value("650.50"));
 	}
 
 	@Test
 	void ledgerErrors() throws Exception {
-		mvc.perform(get("/api/v1/accounts/" + Long.MAX_VALUE + "/ledger"))
+		mvc.perform(get(accountsPath + "/" + Long.MAX_VALUE + "/ledger"))
 			.andExpect(status().isNotFound())
 			.andExpect(jsonPath("$.type").value(PROBLEMS + "not-found"));
 		long cash = account("1000", AccountType.ASSET);
-		mvc.perform(get("/api/v1/accounts/" + cash + "/ledger").param("from", "2033-02-01").param("to", "2033-01-01"))
+		mvc.perform(get(accountsPath + "/" + cash + "/ledger").param("from", "2033-02-01").param("to", "2033-01-01"))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.type").value(PROBLEMS + "invalid-parameter"));
-		mvc.perform(get("/api/v1/accounts/" + cash + "/ledger").param("from", "soon"))
+		mvc.perform(get(accountsPath + "/" + cash + "/ledger").param("from", "soon"))
 			.andExpect(status().isBadRequest());
 	}
 
@@ -249,7 +266,7 @@ class ReportApiTests {
 		post(LocalDate.of(2034, 1, 2), cash, capital, "5000.00");
 		post(LocalDate.of(2034, 1, 3), rent, cash, "1200.00");
 
-		mvc.perform(get(REPORTS + "/trial-balance").param("asOf", "2034-01-31"))
+		mvc.perform(get(reportsPath + "/trial-balance").param("asOf", "2034-01-31"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.asOf").value("2034-01-31"))
 			.andExpect(jsonPath("$.generatedAt").isString())
@@ -257,7 +274,7 @@ class ReportApiTests {
 			.andExpect(jsonPath("$.accounts[?(@.accountId == %d)].debit".formatted(cash)).value("3800.00"))
 			.andExpect(jsonPath("$.accounts[?(@.accountId == %d)].credit".formatted(capital)).value("5000.00"));
 
-		mvc.perform(get(REPORTS + "/balance-sheet").param("asOf", "2034-01-31"))
+		mvc.perform(get(reportsPath + "/balance-sheet").param("asOf", "2034-01-31"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.balanced").value(true))
 			.andExpect(jsonPath("$.generatedAt").isString())
@@ -266,7 +283,7 @@ class ReportApiTests {
 			.andExpect(jsonPath("$.currentNetIncome").isString())
 			.andExpect(jsonPath("$.totalLiabilitiesAndEquity").isString());
 
-		mvc.perform(get(REPORTS + "/income-statement").param("from", "2034-01-01").param("to", "2034-01-31"))
+		mvc.perform(get(reportsPath + "/income-statement").param("from", "2034-01-01").param("to", "2034-01-31"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.from").value("2034-01-01"))
 			.andExpect(jsonPath("$.to").value("2034-01-31"))
@@ -274,15 +291,15 @@ class ReportApiTests {
 			.andExpect(jsonPath("$.expenses.lines[?(@.accountId == %d)].amount".formatted(rent)).value("1200.00"))
 			.andExpect(jsonPath("$.netIncome").isString());
 
-		mvc.perform(get(REPORTS + "/trial-balance")).andExpect(status().isOk())
+		mvc.perform(get(reportsPath + "/trial-balance")).andExpect(status().isOk())
 			.andExpect(jsonPath("$.asOf").value(LocalDate.now().toString()));
 	}
 
 	@Test
 	void badReportParametersAre400() throws Exception {
-		mvc.perform(get(REPORTS + "/trial-balance").param("asOf", "yesterday")).andExpect(status().isBadRequest());
-		mvc.perform(get(REPORTS + "/balance-sheet").param("asOf", "2026-02-30")).andExpect(status().isBadRequest());
-		mvc.perform(get(REPORTS + "/income-statement").param("from", "2026-02-01").param("to", "2026-01-01"))
+		mvc.perform(get(reportsPath + "/trial-balance").param("asOf", "yesterday")).andExpect(status().isBadRequest());
+		mvc.perform(get(reportsPath + "/balance-sheet").param("asOf", "2026-02-30")).andExpect(status().isBadRequest());
+		mvc.perform(get(reportsPath + "/income-statement").param("from", "2026-02-01").param("to", "2026-01-01"))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.type").value(PROBLEMS + "invalid-parameter"));
 	}
@@ -290,8 +307,9 @@ class ReportApiTests {
 	// --- helpers -----------------------------------------------------------------------------------------------------
 
 	private long account(String code, AccountType type) {
-		return jdbc.queryForObject("INSERT INTO account (code, name, type) VALUES (?, ?, ?) RETURNING id", Long.class,
-				prefix + "-" + code, "Account " + prefix + "-" + code, type.name());
+		return tx.execute(s -> jdbc.queryForObject(
+				"INSERT INTO account (business_id, code, name, type) VALUES (?, ?, ?, ?) RETURNING id", Long.class,
+				business, prefix + "-" + code, "Account " + prefix + "-" + code, type.name()));
 	}
 
 	/** Debits one account and credits another. */

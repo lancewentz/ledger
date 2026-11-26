@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
+import com.lance.ledger.business.CurrentBusiness;
 import com.lance.ledger.common.PageResponse;
 import com.lance.ledger.common.Search;
 
@@ -25,18 +26,23 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 
-/** Journal entries (DESIGN.md §7.3). There is no PUT or DELETE (R5): a mistake is corrected by reversing it. */
+/**
+ * Journal entries of one business (DESIGN.md §7.3). The business access check validates {@code businessId} and puts it
+ * in scope before any method here runs. There is no PUT or DELETE (R5): a mistake is corrected by reversing it.
+ */
 @RestController
-@RequestMapping("/api/v1/journal-entries")
+@RequestMapping("/api/v1/businesses/{businessId}/journal-entries")
 @Tag(name = "Journal entries")
 public class JournalController {
 
 	private static final List<String> SORTABLE = List.of("entryDate", "entryNumber", "createdAt");
 
 	private final JournalService service;
+	private final CurrentBusiness currentBusiness;
 
-	public JournalController(JournalService service) {
+	public JournalController(JournalService service, CurrentBusiness currentBusiness) {
 		this.service = service;
+		this.currentBusiness = currentBusiness;
 	}
 
 	@GetMapping
@@ -61,7 +67,7 @@ public class JournalController {
 	}
 
 	@PostMapping
-	@Operation(summary = "Post a journal entry", description = "Validated against posting rules R1–R6.")
+	@Operation(summary = "Post a journal entry", description = "Validated against posting rules R1–R6 and R10.")
 	public ResponseEntity<JournalEntryResponse> post(@Valid @RequestBody JournalEntryRequest request) {
 		return created(service.post(request));
 	}
@@ -76,10 +82,10 @@ public class JournalController {
 		return created(service.reverse(id, request));
 	}
 
-	private static ResponseEntity<JournalEntryResponse> created(JournalEntryResponse entry) {
+	private ResponseEntity<JournalEntryResponse> created(JournalEntryResponse entry) {
 		var location = ServletUriComponentsBuilder.fromCurrentContextPath()
-			.path("/api/v1/journal-entries/{id}")
-			.buildAndExpand(entry.id())
+			.path("/api/v1/businesses/{businessId}/journal-entries/{id}")
+			.buildAndExpand(currentBusiness.id(), entry.id())
 			.toUri();
 		return ResponseEntity.created(location).body(entry);
 	}

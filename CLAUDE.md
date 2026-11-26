@@ -29,7 +29,7 @@ Docker must be running for the tests (Testcontainers) and for Compose.
 
 ## Conventions
 
-- Packages by feature under `com.lance.ledger` (`account`, `journal`, `report`, `auth`, `common`).
+- Packages by feature under `com.lance.ledger` (`account`, `journal`, `report`, `business`, `auth`, `common`).
 - Config is `application.yml`. DB connection comes from `LEDGER_DB_URL`, `LEDGER_DB_USERNAME` and `LEDGER_DB_PASSWORD`,
   with defaults that match Compose. `LEDGER_DB_PORT` changes the host port Compose publishes.
 - Hibernate `ddl-auto: validate`: the schema comes only from Flyway migrations in
@@ -38,10 +38,29 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   location). New schema migrations go in `db/migration` starting at V6; never reuse V5. A dev seed that depends on
   schema migration `V<n>` is named `V<n>_1__...` in `db/seed` (DESIGN.md §6.3).
 - DB triggers (V4) raise these SQLSTATEs, for mapping in the service/error layer: unbalanced or < 2 lines → `23514`
-  (constraint `journal_entry_balanced` / `journal_entry_min_lines`, checked at **commit**); UPDATE/DELETE of journal
-  rows → `23000`. R2/R3 CHECKs → `23514`; R7 → `23503`; R8 duplicate reversal → `23505`.
-- Journal rows are immutable, so tests that commit them can't clean up. Use unique account codes/usernames per test
-  rather than relying on an empty database.
+  (constraint `journal_entry_balanced` / `journal_entry_min_lines`, checked at **commit**); UPDATE of journal
+  rows → `23000`. R2/R3 CHECKs → `23514`; R7 and R10 (cross-business reference) → `23503`; R8 duplicate reversal →
+  `23505`; row-level-security violation or any DELETE by the app → `42501`.
+- **Businesses (V6, DESIGN.md §5.4, §6.4).** Accounting endpoints live under `/api/v1/businesses/{businessId}/...`.
+  `business.BusinessAccessInterceptor` checks the business (404 if missing or not a member, 403 `business-suspended`)
+  and puts it in `BusinessContext`; services inject `business.CurrentBusiness` and pass its id to every repository
+  method (`findByIdAndBusinessId`, never the inherited `findById`/`findAllById`). Never take a business id from a
+  request body. Controllers don't declare `businessId` as a parameter; `OpenApiConfig` documents it.
+- **Row-level security.** Pooled connections run as `ledger_app` (`SET ROLE` in Hikari `connection-init-sql`): no
+  DELETE privilege, and `account`/`journal_entry`/`journal_line` show only the rows of `app.business_id`, which
+  `BusinessScopedTransactionManager` sets at the start of each transaction from `BusinessContext`. So accounting SQL
+  only sees data **inside a Spring transaction with a business in scope**; outside one it sees nothing (fail closed).
+  Flyway runs as the owner on its own connection (`IsolationDataConfig`). `business`/`app_user` have no RLS.
+- **Entry numbers (R9)** come from `business.next_entry_number` via a `BEFORE INSERT` trigger: per business, from 1,
+  no gaps; any supplied value is ignored. `journal_line.business_id` must equal its entry's (composite FKs, R10).
+- Membership is a placeholder until Phase 5b (`PlaceholderBusinessMembership`: everyone is a member of everything);
+  `/api/v1/admin/**` is unprotected until then.
+- Tests: each test creates its own business (`business.TestBusinesses.create(jdbc)`, `path(id)`), so lists, totals and
+  entry numbers start empty. Raw SQL on accounting tables needs `TestBusinesses.enter(id)` (pair with `exit()` in
+  `@AfterEach`) **and** a transaction (`tx.execute(...)`), and must set `business_id` columns. Raw JDBC connections
+  from the pool must run `set_config('app.business_id', ?, true)` themselves. To check what is really stored, or to
+  show a trigger holds even for the owner, use `TestBusinesses.asOwner(jdbcConnectionDetails, ...)`. Code outside a
+  request can use `BusinessContext.callAs(id, ...)`.
 - Integration tests `@Import(TestcontainersConfiguration.class)` to get a real PostgreSQL.
 - Money: `BigDecimal` / JSON strings. Never float/double/JS number. **Deviation from DESIGN.md §6.1:**
   `journal_line.debit`/`credit` are plain `NUMERIC` with `CHECK (scale(x) = 2 AND x >= 0 AND x < 1e17)`, not
@@ -56,17 +75,17 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   Max page size 100. Spring Data 4 moved `PropertyReferenceException` to `org.springframework.data.core`.
   Lists backed by a custom `@Query` must call `Search.requireSortable(pageable, ALLOWED)`: an unknown `?sort=`
   property otherwise reaches Hibernate and becomes a 500. `Search.likePattern(q)` builds the `?q=` LIKE pattern.
-- Current user: inject `auth.CurrentUser`. Until Phase 5 it is `PlaceholderCurrentUser`, which acts as an `app_user`
-  named `system` (created on first use, cannot log in). Phase 5b replaces it with the JWT principal.
+- Current user: inject `auth.CurrentUser`. Until Phase 5b it is `PlaceholderCurrentUser`, which acts as an `app_user`
+  named `system` (created on first use, in a second connection, cannot log in). Phase 5b replaces it with the JWT
+  principal.
 - Journal: entities are `@Immutable`; after saving, `JournalService` runs `SET CONSTRAINTS ... IMMEDIATE` so the
   deferred balance triggers fail inside the request (as `DataIntegrityViolationException`), not at commit. Reversals are
   exempt from R6 (inactive accounts). "Today" comes from the injected `java.time.Clock` bean.
-- Reports (`report` package, also serves `GET /accounts/{id}/ledger`): computed live with SQL aggregates
+- Reports (`report` package, also serves `GET .../accounts/{id}/ledger`): computed live with SQL aggregates
   (`ReportRepository`, `NamedParameterJdbcTemplate`); no stored balances. Date bounds are inclusive; missing
   `asOf`/`to` means today, missing `from` means all time. Report amounts are in each account's normal direction
   (negative = abnormal side); the trial balance puts each net balance in the debit or credit column by sign. Zero
-  balances are omitted. Report tests share the DB with other tests, so assert on the test's own accounts and on
-  `balanced`, never on global totals; use entry dates in distinct future years to keep date-range tests isolated.
+  balances are omitted. `ReportRepository` filters every query by the current business.
 - Money out: `Money.format(amount)` → `"1500.00"` string fields in DTOs.
 - Accounts: a parent must have the same type as its children; `code`/`type` are locked once an account has postings.
 - OpenAPI: springdoc 3.x (`/v3/api-docs`, `/swagger-ui.html`).
@@ -79,6 +98,6 @@ Docker must be running for the tests (Testcontainers) and for Compose.
 - [x] Phase 2: accounts API
 - [x] Phase 3: journal entries API
 - [x] Phase 4: ledger and reports API
-- [ ] Phase 5a: businesses and isolation (DESIGN.md v1.1: §5.4, §6.4)
+- [x] Phase 5a: businesses and isolation (DESIGN.md v1.1: §5.4, §6.4)
 - [ ] Phase 5b: authentication and roles
 - [ ] Phase 5c: invitations and password reset (mail)

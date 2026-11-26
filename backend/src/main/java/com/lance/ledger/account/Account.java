@@ -14,7 +14,10 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
-/** A chart-of-accounts entry (table {@code account}, V2). Never deleted, only deactivated (R7). */
+/**
+ * A chart-of-accounts entry (table {@code account}, V2, V6). Belongs to one business for life; codes are unique within
+ * it. Never deleted, only deactivated (R7).
+ */
 @Entity
 @Table(name = "account")
 public class Account {
@@ -23,7 +26,10 @@ public class Account {
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
 	private Long id;
 
-	@Column(nullable = false, unique = true, length = 20)
+	@Column(name = "business_id", nullable = false, updatable = false)
+	private Long businessId;
+
+	@Column(nullable = false, length = 20)
 	private String code;
 
 	@Column(nullable = false, length = 100)
@@ -54,7 +60,8 @@ public class Account {
 		// for JPA
 	}
 
-	public Account(String code, String name, AccountType type, String description, Long parentId) {
+	public Account(long businessId, String code, String name, AccountType type, String description, Long parentId) {
+		this.businessId = businessId;
 		update(code, name, type, description, parentId);
 	}
 
@@ -77,6 +84,10 @@ public class Account {
 
 	public Long getId() {
 		return id;
+	}
+
+	public Long getBusinessId() {
+		return businessId;
 	}
 
 	public String getCode() {

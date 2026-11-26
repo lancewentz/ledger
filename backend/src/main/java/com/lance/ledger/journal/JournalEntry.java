@@ -22,7 +22,8 @@ import jakarta.persistence.Table;
 
 /**
  * A posted journal entry (table {@code journal_entry}, V3). Immutable once inserted (R5): Hibernate never issues an
- * UPDATE for it, and the V4 triggers reject one anyway. {@code entryNumber} comes from a database sequence (R9).
+ * UPDATE for it, and the V4 triggers reject one anyway. It belongs to one business; the database assigns
+ * {@code entryNumber} from that business's counter on insert (R9, V6).
  */
 @Entity
 @Immutable
@@ -33,8 +34,11 @@ public class JournalEntry {
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
 	private Long id;
 
+	@Column(name = "business_id", nullable = false)
+	private Long businessId;
+
 	@Generated
-	@Column(name = "entry_number", nullable = false, unique = true)
+	@Column(name = "entry_number", nullable = false)
 	private Long entryNumber;
 
 	@Column(name = "entry_date", nullable = false)
@@ -64,7 +68,9 @@ public class JournalEntry {
 		// for JPA
 	}
 
-	JournalEntry(LocalDate entryDate, String description, String reference, Long reversesEntryId, long createdBy) {
+	JournalEntry(long businessId, LocalDate entryDate, String description, String reference, Long reversesEntryId,
+			long createdBy) {
+		this.businessId = businessId;
 		this.entryDate = entryDate;
 		this.description = description;
 		this.reference = reference;
@@ -84,6 +90,10 @@ public class JournalEntry {
 
 	public Long getId() {
 		return id;
+	}
+
+	public Long getBusinessId() {
+		return businessId;
 	}
 
 	public Long getEntryNumber() {

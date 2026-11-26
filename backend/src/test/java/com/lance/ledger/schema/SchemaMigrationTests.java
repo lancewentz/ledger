@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import com.lance.ledger.TestcontainersConfiguration;
 
@@ -21,13 +22,28 @@ class SchemaMigrationTests {
 	@Autowired
 	Flyway flyway;
 
+	@Autowired
+	JdbcTemplate jdbc;
+
 	@Test
 	void schemaMigrationsApplyCleanlyWithoutSeedData() {
 		var info = flyway.info();
 
 		assertThat(info.pending()).isEmpty();
 		assertThat(Arrays.stream(info.applied()).map(MigrationInfo::getVersion).map(Object::toString))
-			.containsExactly("1", "2", "3", "4");
+			.containsExactly("1", "2", "3", "4", "6");
+	}
+
+	@Test
+	void applicationConnectionsRunAsTheRestrictedRole() {
+		assertThat(jdbc.queryForObject("SELECT current_user", String.class)).isEqualTo("ledger_app");
+	}
+
+	@Test
+	void migrationsRanAsTheOwnerNotAsTheApplicationRole() {
+		var installedBy = Arrays.stream(flyway.info().applied()).map(MigrationInfo::getInstalledBy).distinct().toList();
+
+		assertThat(installedBy).hasSize(1).doesNotContain("ledger_app");
 	}
 
 }

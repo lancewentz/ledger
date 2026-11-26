@@ -11,9 +11,9 @@ import org.springframework.web.bind.annotation.RestController;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
-/** Financial reports (DESIGN.md §7.4). Dates are inclusive ISO dates; a missing {@code asOf} or {@code to} is today. */
+/** Financial reports of one business (DESIGN.md §7.4). Dates are inclusive ISO dates; a missing {@code asOf} or {@code to} is today. */
 @RestController
-@RequestMapping("/api/v1/reports")
+@RequestMapping("/api/v1/businesses/{businessId}/reports")
 @Tag(name = "Reports")
 public class ReportController {
 

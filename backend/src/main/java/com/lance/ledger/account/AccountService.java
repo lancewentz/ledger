@@ -8,6 +8,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.lance.ledger.business.CurrentBusiness;
 import com.lance.ledger.common.BusinessRuleException;
 import com.lance.ledger.common.ConflictException;
 import com.lance.ledger.common.Money;
@@ -15,11 +16,11 @@ import com.lance.ledger.common.NotFoundException;
 import com.lance.ledger.common.Search;
 
 /**
- * Chart-of-accounts rules (DESIGN.md §7.2):
+ * Chart-of-accounts rules (DESIGN.md §7.2), always within the current business:
  * <ul>
- * <li>codes are unique (409);</li>
+ * <li>codes are unique within the business (409);</li>
  * <li>{@code code} and {@code type} are locked once the account has postings (422);</li>
- * <li>a parent must exist, have the same type, and not create a cycle (422);</li>
+ * <li>a parent must exist in the same business, have the same type, and not create a cycle (422);</li>
  * <li>there is no delete, only deactivate (R7).</li>
  * </ul>
  */
@@ -28,13 +29,16 @@ import com.lance.ledger.common.Search;
 public class AccountService {
 
 	private final AccountRepository accounts;
+	private final CurrentBusiness currentBusiness;
 
-	public AccountService(AccountRepository accounts) {
+	public AccountService(AccountRepository accounts, CurrentBusiness currentBusiness) {
 		this.accounts = accounts;
+		this.currentBusiness = currentBusiness;
 	}
 
 	public Page<AccountSummary> list(AccountType type, Boolean active, String q, Pageable pageable) {
-		return accounts.search(type, active, Search.likePattern(q), pageable).map(AccountSummary::from);
+		return accounts.search(currentBusiness.id(), type, active, Search.likePattern(q), pageable)
+			.map(AccountSummary::from);
 	}
 
 	public AccountResponse get(long id) {
@@ -44,12 +48,13 @@ public class AccountService {
 	@Transactional
 	public AccountResponse create(AccountRequest request) {
 		var req = request.normalized();
-		if (accounts.existsByCode(req.code())) {
+		var businessId = currentBusiness.id();
+		if (accounts.existsByBusinessIdAndCode(businessId, req.code())) {
 			throw duplicateCode(req.code());
 		}
 		checkParent(null, req.type(), req.parentId());
 		var saved = accounts.saveAndFlush(
-				new Account(req.code(), req.name(), req.type(), req.description(), req.parentId()));
+				new Account(businessId, req.code(), req.name(), req.type(), req.description(), req.parentId()));
 		return toResponse(saved);
 	}
 
@@ -60,14 +65,15 @@ public class AccountService {
 
 		boolean codeChanged = !account.getCode().equals(req.code());
 		boolean typeChanged = account.getType() != req.type();
-		if ((codeChanged || typeChanged) && accounts.hasPostings(id)) {
+		var businessId = account.getBusinessId();
+		if ((codeChanged || typeChanged) && accounts.hasPostings(businessId, id)) {
 			throw new BusinessRuleException("account-locked", "Account code and type are locked",
 					"Account " + account.getCode() + " has postings, so its code and type cannot change.");
 		}
-		if (codeChanged && accounts.existsByCodeAndIdNot(req.code(), id)) {
+		if (codeChanged && accounts.existsByBusinessIdAndCodeAndIdNot(businessId, req.code(), id)) {
 			throw duplicateCode(req.code());
 		}
-		if (typeChanged && accounts.existsByParentIdAndTypeNot(id, req.type())) {
+		if (typeChanged && accounts.existsByBusinessIdAndParentIdAndTypeNot(businessId, id, req.type())) {
 			throw new BusinessRuleException("invalid-parent", "Invalid parent account",
 					"Account " + account.getCode() + " has child accounts of type " + account.getType()
 							+ "; a parent and its children must have the same type.");
@@ -96,7 +102,8 @@ public class AccountService {
 	}
 
 	private Account find(long id) {
-		return accounts.findById(id).orElseThrow(() -> new NotFoundException("Account", id));
+		return accounts.findByIdAndBusinessId(id, currentBusiness.id())
+			.orElseThrow(() -> new NotFoundException("Account", id));
 	}
 
 	/** {@code selfId} is null when creating. */
@@ -107,7 +114,8 @@ public class AccountService {
 		if (Objects.equals(selfId, parentId)) {
 			throw cycle();
 		}
-		var parent = accounts.findById(parentId)
+		var businessId = currentBusiness.id();
+		var parent = accounts.findByIdAndBusinessId(parentId, businessId)
 			.orElseThrow(() -> new BusinessRuleException("invalid-parent", "Invalid parent account",
 					"Parent account " + parentId + " does not exist."));
 		if (parent.getType() != type) {
@@ -119,7 +127,7 @@ public class AccountService {
 			// Walk up from the new parent; reaching this account means the change would create a cycle.
 			var seen = new HashSet<Long>();
 			for (Long ancestor = parent.getParentId(); ancestor != null && seen.add(ancestor);
-					ancestor = accounts.findById(ancestor).map(Account::getParentId).orElse(null)) {
+					ancestor = accounts.findByIdAndBusinessId(ancestor, businessId).map(Account::getParentId).orElse(null)) {
 				if (ancestor.equals(selfId)) {
 					throw cycle();
 				}
@@ -128,10 +136,10 @@ public class AccountService {
 	}
 
 	private AccountResponse toResponse(Account a) {
-		var totals = accounts.postingTotals(a.getId());
+		var totals = accounts.postingTotals(a.getBusinessId(), a.getId());
 		var balance = a.getType().balance(totals.getDebits(), totals.getCredits());
 		return new AccountResponse(a.getId(), a.getCode(), a.getName(), a.getType(), a.getParentId(),
-				a.getDescription(), a.isActive(), accounts.hasPostings(a.getId()), Money.format(balance),
+				a.getDescription(), a.isActive(), accounts.hasPostings(a.getBusinessId(), a.getId()), Money.format(balance),
 				a.getCreatedAt(), a.getUpdatedAt());
 	}
 

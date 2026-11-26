@@ -12,9 +12,12 @@ import org.springframework.web.bind.annotation.RestController;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
-/** {@code GET /accounts/{id}/ledger} (DESIGN.md §7.2). Lives with the reports, which share its queries. */
+/**
+ * {@code GET /businesses/{businessId}/accounts/{id}/ledger} (DESIGN.md §7.2). Lives with the reports, which share its
+ * queries.
+ */
 @RestController
-@RequestMapping("/api/v1/accounts")
+@RequestMapping("/api/v1/businesses/{businessId}/accounts")
 @Tag(name = "Accounts")
 public class LedgerController {
 

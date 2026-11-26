@@ -14,7 +14,10 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 
-/** One debit or credit line of a {@link JournalEntry} (table {@code journal_line}, V3). Immutable (R5). */
+/**
+ * One debit or credit line of a {@link JournalEntry} (table {@code journal_line}, V3). Immutable (R5). Carries its
+ * entry's business so the database can check that the entry and the account are in that business too (R10).
+ */
 @Entity
 @Immutable
 @Table(name = "journal_line")
@@ -27,6 +30,9 @@ public class JournalLine {
 	@ManyToOne(fetch = FetchType.LAZY, optional = false)
 	@JoinColumn(name = "entry_id", nullable = false)
 	private JournalEntry entry;
+
+	@Column(name = "business_id", nullable = false)
+	private Long businessId;
 
 	@Column(name = "line_number", nullable = false)
 	private short lineNumber;
@@ -50,6 +56,7 @@ public class JournalLine {
 	JournalLine(JournalEntry entry, short lineNumber, long accountId, BigDecimal debit, BigDecimal credit,
 			String memo) {
 		this.entry = entry;
+		this.businessId = entry.getBusinessId();
 		this.lineNumber = lineNumber;
 		this.accountId = accountId;
 		this.debit = debit;
@@ -59,6 +66,10 @@ public class JournalLine {
 
 	public Long getId() {
 		return id;
+	}
+
+	public Long getBusinessId() {
+		return businessId;
 	}
 
 	public short getLineNumber() {

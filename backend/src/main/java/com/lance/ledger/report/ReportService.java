@@ -12,13 +12,15 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.lance.ledger.account.AccountRepository;
 import com.lance.ledger.account.AccountType;
+import com.lance.ledger.business.CurrentBusiness;
 import com.lance.ledger.common.BadRequestException;
 import com.lance.ledger.common.Money;
 import com.lance.ledger.common.NotFoundException;
 import com.lance.ledger.report.ReportRepository.AccountTotals;
 
 /**
- * Account ledger and financial reports (DESIGN.md §7.2, §7.4), computed from posted lines on each request. Each report
+ * Account ledger and financial reports of the current business (DESIGN.md §7.2, §7.4), computed from posted lines on
+ * each request. Each report
  * reads in one read-only transaction, so its numbers come from a single consistent snapshot. Accounts with a zero
  * balance (or, on the income statement, no net activity) are left out.
  */
@@ -32,17 +34,20 @@ public class ReportService {
 
 	private final ReportRepository reports;
 	private final AccountRepository accounts;
+	private final CurrentBusiness currentBusiness;
 	private final Clock clock;
 
-	public ReportService(ReportRepository reports, AccountRepository accounts, Clock clock) {
+	public ReportService(ReportRepository reports, AccountRepository accounts, CurrentBusiness currentBusiness,
+			Clock clock) {
 		this.reports = reports;
 		this.accounts = accounts;
+		this.currentBusiness = currentBusiness;
 		this.clock = clock;
 	}
 
 	public AccountLedger ledger(long accountId, LocalDate from, LocalDate to) {
 		checkRange(from, to);
-		var account = accounts.findById(accountId).orElseThrow(() -> new NotFoundException("Account", accountId));
+		var account = accounts.findByIdAndBusinessId(accountId, currentBusiness.id()).orElseThrow(() -> new NotFoundException("Account", accountId));
 		var type = account.getType();
 
 		var opening = ZERO;

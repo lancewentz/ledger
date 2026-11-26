@@ -23,9 +23,12 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 
-/** Chart of accounts (DESIGN.md §7.2). There is no DELETE (R7); the ledger endpoint arrives in Phase 4. */
+/**
+ * Chart of accounts of one business (DESIGN.md §7.2). The business access check validates {@code businessId} and puts
+ * it in scope before any method here runs. There is no DELETE (R7).
+ */
 @RestController
-@RequestMapping("/api/v1/accounts")
+@RequestMapping("/api/v1/businesses/{businessId}/accounts")
 @Tag(name = "Accounts")
 public class AccountController {
 

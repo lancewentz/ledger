@@ -15,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.LocalDate;
 import java.util.UUID;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,17 +31,17 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.jayway.jsonpath.JsonPath;
 import com.lance.ledger.TestcontainersConfiguration;
+import com.lance.ledger.business.TestBusinesses;
 
 /**
- * Integration tests for every §7.3 endpoint and each posting rule, against real PostgreSQL. Journal rows can never be
- * deleted, so each test creates its own accounts (random code prefix) and filters lists by them.
+ * Integration tests for every §7.3 endpoint and each posting rule, against real PostgreSQL. Each test works in its own
+ * new business, so lists and entry numbers start empty. Cross-business behavior is in {@code BusinessIsolationApiTests}.
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest
 @AutoConfigureMockMvc
 class JournalEntryApiTests {
 
-	private static final String ENTRIES = "/api/v1/journal-entries";
 	private static final String PROBLEMS = "https://ledger.example/problems/";
 
 	@Autowired
@@ -56,28 +57,40 @@ class JournalEntryApiTests {
 	JournalEntryRepository repository;
 
 	String prefix;
+	long business;
+	String entries;
+	String accountsPath;
 	long cash;
 	long rent;
 
 	@BeforeEach
-	void accounts() {
+	void businessAndAccounts() {
 		prefix = UUID.randomUUID().toString().substring(0, 8);
+		business = TestBusinesses.create(jdbc);
+		entries = TestBusinesses.path(business) + "/journal-entries";
+		accountsPath = TestBusinesses.path(business) + "/accounts";
+		TestBusinesses.enter(business);
 		cash = account("1000", "ASSET");
 		rent = account("5000", "EXPENSE");
+	}
+
+	@AfterEach
+	void leaveBusiness() {
+		TestBusinesses.exit();
 	}
 
 	// --- post --------------------------------------------------------------------------------------------------------
 
 	@Test
 	void postReturns201WithLinesAndUpdatesBalances() throws Exception {
-		mvc.perform(post(ENTRIES).contentType(MediaType.APPLICATION_JSON).content("""
+		mvc.perform(post(entries).contentType(MediaType.APPLICATION_JSON).content("""
 				{"entryDate": "2026-11-20", "description": "November office rent", "reference": "CHK 1042",
 				 "lines": [
 				   {"accountId": %d, "debit": "1500.00", "credit": "0.00", "memo": "rent"},
 				   {"accountId": %d, "debit": "0.00", "credit": "1500.00", "memo": null}]}
 				""".formatted(rent, cash)))
 			.andExpect(status().isCreated())
-			.andExpect(header().string("Location", matchesPattern(".*" + ENTRIES + "/\\d+$")))
+			.andExpect(header().string("Location", matchesPattern(".*" + entries + "/\\d+$")))
 			.andExpect(jsonPath("$.id").isNumber())
 			.andExpect(jsonPath("$.entryNumber").isNumber())
 			.andExpect(jsonPath("$.entryDate").value("2026-11-20"))
@@ -113,10 +126,15 @@ class JournalEntryApiTests {
 	}
 
 	@Test
-	void r9EntryNumbersIncrease() throws Exception {
-		long first = entryNumber(postBalanced("10.00"));
-		long second = entryNumber(postBalanced("10.00"));
-		assertThat(second).isGreaterThan(first);
+	void r9EntryNumbersStartAtOneInEachBusinessAndHaveNoGaps() throws Exception {
+		assertThat(entryNumber(postBalanced("10.00"))).isEqualTo(1);
+		// A rejected posting does not use up a number.
+		postEntry("[{\"accountId\": %d, \"debit\": \"1.00\"}, {\"accountId\": %d, \"credit\": \"2.00\"}]"
+			.formatted(rent, cash)).andExpect(status().isUnprocessableContent());
+		assertThat(entryNumber(postBalanced("10.00"))).isEqualTo(2);
+		var reversal = mvc.perform(post(entries + "/" + idOf(postBalanced("10.00")) + "/reverse"))
+			.andReturn().getResponse().getContentAsString();
+		assertThat(entryNumber(reversal)).isEqualTo(4);
 	}
 
 	@Test
@@ -179,7 +197,7 @@ class JournalEntryApiTests {
 
 	@Test
 	void r6InactiveOrUnknownAccountIs422() throws Exception {
-		mvc.perform(post("/api/v1/accounts/" + rent + "/deactivate")).andExpect(status().isOk());
+		mvc.perform(post(accountsPath + "/" + rent + "/deactivate")).andExpect(status().isOk());
 		postEntry("[{\"accountId\": %d, \"debit\": \"10.00\"}, {\"accountId\": %d, \"credit\": \"10.00\"}]"
 			.formatted(rent, cash))
 			.andExpect(status().isUnprocessableContent())
@@ -192,7 +210,7 @@ class JournalEntryApiTests {
 
 	@Test
 	void missingHeaderFieldsAre400() throws Exception {
-		mvc.perform(post(ENTRIES).contentType(MediaType.APPLICATION_JSON)
+		mvc.perform(post(entries).contentType(MediaType.APPLICATION_JSON)
 				.content("{\"description\": \" \", \"lines\": null}"))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.errors[*].field").value(org.hamcrest.Matchers.containsInAnyOrder(
@@ -204,9 +222,9 @@ class JournalEntryApiTests {
 	@Test
 	void r5ThereIsNoPutOrDelete() throws Exception {
 		long id = idOf(postBalanced("10.00"));
-		mvc.perform(put(ENTRIES + "/" + id).contentType(MediaType.APPLICATION_JSON).content("{}"))
+		mvc.perform(put(entries + "/" + id).contentType(MediaType.APPLICATION_JSON).content("{}"))
 			.andExpect(status().isMethodNotAllowed());
-		mvc.perform(delete(ENTRIES + "/" + id)).andExpect(status().isMethodNotAllowed());
+		mvc.perform(delete(entries + "/" + id)).andExpect(status().isMethodNotAllowed());
 	}
 
 	@Test
@@ -215,11 +233,12 @@ class JournalEntryApiTests {
 		Long userId = jdbc.queryForObject("INSERT INTO app_user (username, password_hash, display_name) "
 				+ "VALUES (?, 'x', 'Test') RETURNING id", Long.class, "journal-test-" + prefix);
 		assertThatThrownBy(() -> tx.executeWithoutResult(s -> {
-			Long entryId = jdbc.queryForObject(
-					"INSERT INTO journal_entry (entry_date, description, created_by) VALUES (?, 'bad', ?) RETURNING id",
-					Long.class, LocalDate.of(2026, 11, 20), userId);
-			jdbc.update("INSERT INTO journal_line (entry_id, line_number, account_id, debit, credit) "
-					+ "VALUES (?, 1, ?, 10.00, 0.00), (?, 2, ?, 0.00, 9.00)", entryId, rent, entryId, cash);
+			Long entryId = jdbc.queryForObject("INSERT INTO journal_entry (business_id, entry_date, description, "
+					+ "created_by) VALUES (?, ?, 'bad', ?) RETURNING id", Long.class, business,
+					LocalDate.of(2026, 11, 20), userId);
+			jdbc.update("INSERT INTO journal_line (business_id, entry_id, line_number, account_id, debit, credit) "
+					+ "VALUES (?, ?, 1, ?, 10.00, 0.00), (?, ?, 2, ?, 0.00, 9.00)",
+					business, entryId, rent, business, entryId, cash);
 			repository.checkBalanceConstraintsNow();
 		})).isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("not balanced");
 	}
@@ -229,7 +248,7 @@ class JournalEntryApiTests {
 	@Test
 	void getReturnsEntryWithLines() throws Exception {
 		long id = idOf(postBalanced("25.50"));
-		mvc.perform(get(ENTRIES + "/" + id))
+		mvc.perform(get(entries + "/" + id))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.id").value(id))
 			.andExpect(jsonPath("$.total").value("25.50"))
@@ -239,7 +258,7 @@ class JournalEntryApiTests {
 
 	@Test
 	void getUnknownIs404() throws Exception {
-		mvc.perform(get(ENTRIES + "/" + Long.MAX_VALUE))
+		mvc.perform(get(entries + "/" + Long.MAX_VALUE))
 			.andExpect(status().isNotFound())
 			.andExpect(jsonPath("$.type").value(PROBLEMS + "not-found"));
 	}
@@ -252,9 +271,9 @@ class JournalEntryApiTests {
 		long id = idOf(original);
 		long number = entryNumber(original);
 
-		var reversal = mvc.perform(post(ENTRIES + "/" + id + "/reverse"))
+		var reversal = mvc.perform(post(entries + "/" + id + "/reverse"))
 			.andExpect(status().isCreated())
-			.andExpect(header().string("Location", matchesPattern(".*" + ENTRIES + "/\\d+$")))
+			.andExpect(header().string("Location", matchesPattern(".*" + entries + "/\\d+$")))
 			.andExpect(jsonPath("$.reversesEntryId").value(id))
 			.andExpect(jsonPath("$.entryDate").value(LocalDate.now().toString()))
 			.andExpect(jsonPath("$.description").value("Reversal of entry #" + number + ": test entry"))
@@ -265,7 +284,7 @@ class JournalEntryApiTests {
 			.andExpect(jsonPath("$.lines[1].debit").value("1500.00"))
 			.andReturn().getResponse().getContentAsString();
 
-		mvc.perform(get(ENTRIES + "/" + id)).andExpect(jsonPath("$.reversedByEntryId").value(idOf(reversal)));
+		mvc.perform(get(entries + "/" + id)).andExpect(jsonPath("$.reversedByEntryId").value(idOf(reversal)));
 		assertBalance(rent, "0.00");
 		assertBalance(cash, "0.00");
 	}
@@ -273,7 +292,7 @@ class JournalEntryApiTests {
 	@Test
 	void reverseAcceptsDateAndDescription() throws Exception {
 		long id = idOf(postBalanced("10.00"));
-		mvc.perform(post(ENTRIES + "/" + id + "/reverse").contentType(MediaType.APPLICATION_JSON)
+		mvc.perform(post(entries + "/" + id + "/reverse").contentType(MediaType.APPLICATION_JSON)
 				.content("{\"entryDate\": \"2026-12-01\", \"description\": \"Wrong amount\"}"))
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.entryDate").value("2026-12-01"))
@@ -283,8 +302,8 @@ class JournalEntryApiTests {
 	@Test
 	void r8SecondReversalIs409() throws Exception {
 		long id = idOf(postBalanced("10.00"));
-		mvc.perform(post(ENTRIES + "/" + id + "/reverse")).andExpect(status().isCreated());
-		mvc.perform(post(ENTRIES + "/" + id + "/reverse"))
+		mvc.perform(post(entries + "/" + id + "/reverse")).andExpect(status().isCreated());
+		mvc.perform(post(entries + "/" + id + "/reverse"))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.type").value(PROBLEMS + "entry-already-reversed"));
 		assertBalance(rent, "0.00");
@@ -293,14 +312,14 @@ class JournalEntryApiTests {
 	@Test
 	void reverseWorksAfterAccountIsDeactivated() throws Exception {
 		long id = idOf(postBalanced("10.00"));
-		mvc.perform(post("/api/v1/accounts/" + rent + "/deactivate")).andExpect(status().isOk());
-		mvc.perform(post(ENTRIES + "/" + id + "/reverse")).andExpect(status().isCreated());
+		mvc.perform(post(accountsPath + "/" + rent + "/deactivate")).andExpect(status().isOk());
+		mvc.perform(post(entries + "/" + id + "/reverse")).andExpect(status().isCreated());
 		assertBalance(rent, "0.00");
 	}
 
 	@Test
 	void reverseUnknownIs404() throws Exception {
-		mvc.perform(post(ENTRIES + "/" + Long.MAX_VALUE + "/reverse")).andExpect(status().isNotFound());
+		mvc.perform(post(entries + "/" + Long.MAX_VALUE + "/reverse")).andExpect(status().isNotFound());
 	}
 
 	// --- list --------------------------------------------------------------------------------------------------------
@@ -310,43 +329,45 @@ class JournalEntryApiTests {
 		long early = idOf(postEntry("2026-01-15", "Early " + prefix, "1.00"));
 		long late = idOf(postEntry("2026-03-15", "Late " + prefix, "2.00"));
 
-		mvc.perform(get(ENTRIES).param("accountId", String.valueOf(rent)))
+		mvc.perform(get(entries).param("accountId", String.valueOf(rent)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.totalElements").value(2))
 			.andExpect(jsonPath("$.content[0].id").value(late))
 			.andExpect(jsonPath("$.content[0].total").value("2.00"))
 			.andExpect(jsonPath("$.content[1].id").value(early));
 
-		mvc.perform(get(ENTRIES).param("accountId", String.valueOf(rent)).param("from", "2026-02-01"))
+		mvc.perform(get(entries).param("accountId", String.valueOf(rent)).param("from", "2026-02-01"))
 			.andExpect(jsonPath("$.totalElements").value(1))
 			.andExpect(jsonPath("$.content[0].id").value(late));
-		mvc.perform(get(ENTRIES).param("accountId", String.valueOf(rent)).param("to", "2026-01-15"))
+		mvc.perform(get(entries).param("accountId", String.valueOf(rent)).param("to", "2026-01-15"))
 			.andExpect(jsonPath("$.totalElements").value(1))
 			.andExpect(jsonPath("$.content[0].id").value(early));
-		mvc.perform(get(ENTRIES).param("q", "EARLY " + prefix.toUpperCase()))
+		mvc.perform(get(entries).param("q", "EARLY " + prefix.toUpperCase()))
 			.andExpect(jsonPath("$.totalElements").value(1))
 			.andExpect(jsonPath("$.content[0].id").value(early));
-		mvc.perform(get(ENTRIES).param("accountId", String.valueOf(rent)).param("sort", "entryDate,asc"))
+		mvc.perform(get(entries).param("accountId", String.valueOf(rent)).param("sort", "entryDate,asc"))
 			.andExpect(jsonPath("$.content[0].id").value(early));
 	}
 
 	@Test
 	void badListParametersAre400() throws Exception {
-		mvc.perform(get(ENTRIES).param("sort", "nope"))
+		mvc.perform(get(entries).param("sort", "nope"))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.type").value(PROBLEMS + "invalid-parameter"));
-		mvc.perform(get(ENTRIES).param("from", "2026-02-01").param("to", "2026-01-01"))
+		mvc.perform(get(entries).param("from", "2026-02-01").param("to", "2026-01-01"))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.type").value(PROBLEMS + "invalid-parameter"));
-		mvc.perform(get(ENTRIES).param("from", "not-a-date")).andExpect(status().isBadRequest());
-		mvc.perform(get(ENTRIES).param("accountId", "x")).andExpect(status().isBadRequest());
+		mvc.perform(get(entries).param("from", "not-a-date")).andExpect(status().isBadRequest());
+		mvc.perform(get(entries).param("accountId", "x")).andExpect(status().isBadRequest());
 	}
 
 	// --- helpers -----------------------------------------------------------------------------------------------------
 
+	/** Inserts an account in this test's business (inside a transaction, so row-level security knows the business). */
 	private long account(String code, String type) {
-		return jdbc.queryForObject("INSERT INTO account (code, name, type) VALUES (?, ?, ?) RETURNING id", Long.class,
-				prefix + "-" + code, "Account " + prefix + "-" + code, type);
+		return tx.execute(s -> jdbc.queryForObject(
+				"INSERT INTO account (business_id, code, name, type) VALUES (?, ?, ?, ?) RETURNING id", Long.class,
+				business, prefix + "-" + code, "Account " + prefix + "-" + code, type));
 	}
 
 	private long systemUserId() {
@@ -354,14 +375,14 @@ class JournalEntryApiTests {
 	}
 
 	private ResultActions postEntry(String linesJson) throws Exception {
-		return mvc.perform(post(ENTRIES).contentType(MediaType.APPLICATION_JSON).content("""
+		return mvc.perform(post(entries).contentType(MediaType.APPLICATION_JSON).content("""
 				{"entryDate": "2026-11-20", "description": "test entry", "lines": %s}
 				""".formatted(linesJson)));
 	}
 
 	/** Debits rent and credits cash; returns the response body. */
 	private String postEntry(String date, String description, String amount) throws Exception {
-		return mvc.perform(post(ENTRIES).contentType(MediaType.APPLICATION_JSON).content("""
+		return mvc.perform(post(entries).contentType(MediaType.APPLICATION_JSON).content("""
 				{"entryDate": "%s", "description": "%s", "lines": [
 				  {"accountId": %d, "debit": "%s"}, {"accountId": %d, "credit": "%s"}]}
 				""".formatted(date, description, rent, amount, cash, amount)))
@@ -374,7 +395,7 @@ class JournalEntryApiTests {
 	}
 
 	private void assertBalance(long accountId, String balance) throws Exception {
-		mvc.perform(get("/api/v1/accounts/" + accountId)).andExpect(jsonPath("$.balance").value(balance));
+		mvc.perform(get(accountsPath + "/" + accountId)).andExpect(jsonPath("$.balance").value(balance));
 	}
 
 	private static long idOf(String json) {

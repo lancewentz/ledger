@@ -1,0 +1,23 @@
+package com.lance.ledger.business;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+/** The {@code business} table has no row-level security: system-admin and access-check code read it across businesses. */
+public interface BusinessRepository extends JpaRepository<Business, Long> {
+
+	/**
+	 * Filtered list. A null {@code status} means "any". {@code pattern} is a lower-case LIKE pattern with {@code !} as
+	 * the escape character, matched against the name.
+	 */
+	@Query("""
+			select b from Business b
+			where (:status is null or b.status = :status)
+			  and lower(b.name) like :pattern escape '!'
+			""")
+	Page<Business> search(@Param("status") BusinessStatus status, @Param("pattern") String pattern, Pageable pageable);
+
+}

@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.lance.ledger.account.Account;
 import com.lance.ledger.account.AccountRepository;
 import com.lance.ledger.auth.CurrentUser;
+import com.lance.ledger.business.CurrentBusiness;
 import com.lance.ledger.common.BadRequestException;
 import com.lance.ledger.common.BusinessRuleException;
 import com.lance.ledger.common.ConflictException;
@@ -25,7 +26,7 @@ import com.lance.ledger.common.NotFoundException;
 import com.lance.ledger.common.Search;
 
 /**
- * Posting rules (DESIGN.md §5.2). The service checks R1–R4 and R6 and reports them as 422; the database enforces R1–R5
+ * Posting rules (DESIGN.md §5.2), always within the current business. The service checks R1–R4 and R6 and reports them as 422; the database enforces R1–R5
  * and R7–R9 again underneath:
  * <ul>
  * <li>R1 at least two lines; R2 exactly one side per line; R3 non-negative, 2 decimals; R4 debits = credits;</li>
@@ -33,7 +34,9 @@ import com.lance.ledger.common.Search;
  * them;</li>
  * <li>R6 new entries post only to active accounts. Reversals are exempt, so an entry on an account that was later
  * deactivated can still be corrected;</li>
- * <li>R8 an entry is reversed at most once (409); R9 entry numbers come from a sequence.</li>
+ * <li>R8 an entry is reversed at most once (409); R9 entry numbers come from the business's counter;</li>
+ * <li>R10 lines post only to accounts of the entry's business: an account of another business is reported exactly like
+ * an unknown one (422), and composite foreign keys reject it again in the database.</li>
  * </ul>
  */
 @Service
@@ -45,13 +48,15 @@ public class JournalService {
 	private final JournalEntryRepository entries;
 	private final AccountRepository accounts;
 	private final CurrentUser currentUser;
+	private final CurrentBusiness currentBusiness;
 	private final Clock clock;
 
 	public JournalService(JournalEntryRepository entries, AccountRepository accounts, CurrentUser currentUser,
-			Clock clock) {
+			CurrentBusiness currentBusiness, Clock clock) {
 		this.entries = entries;
 		this.accounts = accounts;
 		this.currentUser = currentUser;
+		this.currentBusiness = currentBusiness;
 		this.clock = clock;
 	}
 
@@ -59,7 +64,7 @@ public class JournalService {
 		if (from != null && to != null && from.isAfter(to)) {
 			throw new BadRequestException("'from' (" + from + ") is after 'to' (" + to + ").");
 		}
-		var page = entries.search(from, to, accountId, Search.likePattern(q), pageable);
+		var page = entries.search(currentBusiness.id(), from, to, accountId, Search.likePattern(q), pageable);
 		var ids = page.map(JournalEntry::getId).getContent();
 		Map<Long, BigDecimal> totals = ids.isEmpty() ? Map.of()
 				: entries.totals(ids).stream().collect(Collectors.toMap(
@@ -115,7 +120,7 @@ public class JournalService {
 			}
 		}
 
-		var entry = new JournalEntry(request.entryDate(), request.description().strip(),
+		var entry = new JournalEntry(currentBusiness.id(), request.entryDate(), request.description().strip(),
 				blankToNull(request.reference()), null, currentUser.id());
 		for (int i = 0; i < lines.size(); i++) {
 			var line = lines.get(i);
@@ -137,7 +142,7 @@ public class JournalService {
 				? request.description().strip()
 				: truncate("Reversal of entry #" + original.getEntryNumber() + ": " + original.getDescription());
 
-		var reversal = new JournalEntry(date, description, original.getReference(), original.getId(),
+		var reversal = new JournalEntry(original.getBusinessId(), date, description, original.getReference(), original.getId(),
 				currentUser.id());
 		for (var line : original.getLines()) {
 			reversal.addLine(line.getAccountId(), line.getCredit(), line.getDebit(), line.getMemo());
@@ -156,7 +161,7 @@ public class JournalService {
 	}
 
 	private JournalEntry find(long id) {
-		return entries.findWithLinesById(id).orElseThrow(() -> new NotFoundException("Journal entry", id));
+		return entries.findWithLinesByIdAndBusinessId(id, currentBusiness.id()).orElseThrow(() -> new NotFoundException("Journal entry", id));
 	}
 
 	/** Null means zero. Bean validation already rejects the rest, but unit tests and other callers bypass it (R3). */
@@ -186,7 +191,7 @@ public class JournalService {
 	}
 
 	private Map<Long, Account> loadAccounts(List<Long> ids) {
-		return accounts.findAllById(new LinkedHashSet<>(ids)).stream()
+		return accounts.findAllByBusinessIdAndIdIn(currentBusiness.id(), new LinkedHashSet<>(ids)).stream()
 			.collect(Collectors.toMap(Account::getId, Function.identity()));
 	}
 

@@ -390,10 +390,16 @@ CREATE FUNCTION current_business_id() RETURNS BIGINT LANGUAGE sql STABLE AS
 **How the application uses row-level security.**
 - **The application never runs as the table owner.** Every pooled connection runs `SET ROLE ledger_app` when it is
   opened (Hikari `connection-init-sql`).
-- **Flyway uses its own connection** as the owner, configured through `spring.flyway.user`/`password`. Phase 5a must
-  verify this works with the Testcontainers `@ServiceConnection` too.
+- **Flyway uses its own connection** as the owner, outside the pool. *(As built: a `FlywayConfigurationCustomizer`
+  builds it from the same `JdbcConnectionDetails` as the pool, so it needs no extra settings and works with the
+  Testcontainers `@ServiceConnection`.)*
 - **The business is set at the start of each business-scoped transaction** with
-  `set_config('app.business_id', :id, true)`, which lasts for the transaction only.
+  `set_config('app.business_id', :id, true)`, which lasts for the transaction only. *(As built: a `JpaTransactionManager`
+  subclass does this in `doBegin` from a thread-local set by the access-check interceptor.)*
+- **What this protects against.** A query that forgets its business filter. It is **not** a defense against SQL
+  injection: any SQL the app runs could `RESET ROLE` back to the owner. Parameterized queries remain the defense there.
+  A separate login role for the app would close that gap, at the cost of creating and managing a second database
+  user outside Flyway (Compose init script, Testcontainers, Phase 8 infrastructure).
 - **If nothing set it, every accounting query returns no rows and every insert fails.** A missing scope fails closed;
   it never leaks data.
 - **Which tables have row-level security.** `business`, `app_user`, `business_membership` and `user_token` don't,
