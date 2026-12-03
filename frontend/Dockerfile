@@ -1,6 +1,6 @@
 # Front-end image: build the static app with Node, serve it with nginx, which also proxies /api to the back end.
 
-FROM node:24-alpine AS build
+FROM node:25-alpine AS build
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
