@@ -1,0 +1,91 @@
+// Balancing logic for the journal entry form (DESIGN.md §8.2), kept free of React so it can be unit-tested. All math
+// is decimal.js on strings.
+
+import type { JournalLineRequest } from '../../api/types'
+import { Decimal, parseAmount, toMoneyString, ZERO } from '../../lib/money'
+
+export interface LineInput {
+  accountId: string
+  debit: string
+  credit: string
+  memo: string
+}
+
+export const blankLine = (): LineInput => ({ accountId: '', debit: '', credit: '', memo: '' })
+
+export type LineState = 'blank' | 'valid' | 'invalid'
+
+export interface LineCheck {
+  state: LineState
+  /** Parsed amounts; null when the text isn't a valid amount. Blank is zero. */
+  debit: Decimal | null
+  credit: Decimal | null
+  /** Why the line can't be posted, for showing next to it. */
+  problem?: string
+}
+
+/** A line nobody has touched is ignored; otherwise it needs an account and exactly one positive amount (R2, R3). */
+export function checkLine(line: LineInput): LineCheck {
+  const debit = parseAmount(line.debit)
+  const credit = parseAmount(line.credit)
+  const touched =
+    line.accountId !== '' || line.debit.trim() !== '' || line.credit.trim() !== '' || line.memo.trim() !== ''
+  if (!touched) return { state: 'blank', debit, credit }
+
+  let problem: string | undefined
+  if (debit === null || credit === null) problem = 'Amounts need digits and at most two decimals.'
+  else if (debit.isZero() && credit.isZero()) problem = 'Enter a debit or a credit.'
+  else if (debit.greaterThan(0) && credit.greaterThan(0)) problem = 'A line is either a debit or a credit, not both.'
+  else if (line.accountId === '') problem = 'Choose an account.'
+  return { state: problem ? 'invalid' : 'valid', debit, credit, problem }
+}
+
+export interface EntryTotals {
+  debits: Decimal
+  credits: Decimal
+  /** debits − credits; zero when balanced. */
+  difference: Decimal
+  validLines: number
+  invalidLines: number
+  balanced: boolean
+  /** The Post button's rule: balanced, at least two valid lines, no half-filled ones, and not all zero. */
+  canPost: boolean
+}
+
+export function entryTotals(lines: readonly LineInput[]): EntryTotals {
+  let debits = ZERO
+  let credits = ZERO
+  let validLines = 0
+  let invalidLines = 0
+  for (const line of lines) {
+    const check = checkLine(line)
+    if (check.debit) debits = debits.plus(check.debit)
+    if (check.credit) credits = credits.plus(check.credit)
+    if (check.state === 'valid') validLines++
+    if (check.state === 'invalid') invalidLines++
+  }
+  const difference = debits.minus(credits)
+  const balanced = difference.isZero()
+  return {
+    debits,
+    credits,
+    difference,
+    validLines,
+    invalidLines,
+    balanced,
+    canPost: balanced && validLines >= 2 && invalidLines === 0 && debits.greaterThan(0),
+  }
+}
+
+/** The lines to send: blank rows dropped, amounts as two-decimal strings. Only call when canPost is true. */
+export function toRequestLines(lines: readonly LineInput[]): JournalLineRequest[] {
+  return lines
+    .map((line) => ({ line, check: checkLine(line) }))
+    .filter(({ check }) => check.state === 'valid')
+    .map(({ line, check }) => ({
+      accountId: Number(line.accountId),
+      debit: toMoneyString(check.debit ?? ZERO),
+      credit: toMoneyString(check.credit ?? ZERO),
+      memo: line.memo.trim() === '' ? null : line.memo.trim(),
+    }))
+}

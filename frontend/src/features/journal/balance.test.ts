@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'vitest'
+
+import { blankLine, checkLine, entryTotals, toRequestLines, type LineInput } from './balance'
+
+const line = (accountId: string, debit = '', credit = '', memo = ''): LineInput => ({ accountId, debit, credit, memo })
+
+describe('checkLine', () => {
+  it('ignores an untouched line', () => {
+    expect(checkLine(blankLine()).state).toBe('blank')
+  })
+
+  it('accepts an account with exactly one positive amount', () => {
+    expect(checkLine(line('1', '100')).state).toBe('valid')
+    expect(checkLine(line('1', '', '100.50')).state).toBe('valid')
+    expect(checkLine(line('1', '0', '5')).state).toBe('valid')
+  })
+
+  it('rejects both sides, neither side, no account and bad amounts', () => {
+    expect(checkLine(line('1', '5', '5'))).toMatchObject({ state: 'invalid', problem: expect.stringContaining('not both') })
+    expect(checkLine(line('1'))).toMatchObject({ state: 'invalid', problem: 'Enter a debit or a credit.' })
+    expect(checkLine(line('1', '0.00'))).toMatchObject({ state: 'invalid', problem: 'Enter a debit or a credit.' })
+    expect(checkLine(line('', '5'))).toMatchObject({ state: 'invalid', problem: 'Choose an account.' })
+    expect(checkLine(line('1', '10.005'))).toMatchObject({ state: 'invalid', debit: null })
+    expect(checkLine(line('', '', '', 'just a memo')).state).toBe('invalid')
+  })
+})
+
+describe('entryTotals', () => {
+  it('starts empty and not postable', () => {
+    const t = entryTotals([blankLine(), blankLine()])
+    expect(t.debits.toFixed(2)).toBe('0.00')
+    expect(t.balanced).toBe(true)
+    expect(t.canPost).toBe(false)
+  })
+
+  it('can post a balanced entry with two valid lines', () => {
+    const t = entryTotals([line('12', '1500.00'), line('1', '', '1500')])
+    expect(t).toMatchObject({ validLines: 2, invalidLines: 0, balanced: true, canPost: true })
+    expect(t.difference.isZero()).toBe(true)
+  })
+
+  it('shows the difference while out of balance', () => {
+    const t = entryTotals([line('12', '1500'), line('1', '', '1400')])
+    expect(t.difference.toFixed(2)).toBe('100.00')
+    expect(t.balanced).toBe(false)
+    expect(t.canPost).toBe(false)
+  })
+
+  it('sums exactly, with no floating point drift', () => {
+    const t = entryTotals([line('1', '0.10'), line('2', '0.20'), line('3', '', '0.30')])
+    expect(t.debits.toFixed(2)).toBe('0.30')
+    expect(t.canPost).toBe(true)
+  })
+
+  it('needs at least two lines (R1)', () => {
+    expect(entryTotals([line('1', '5'), blankLine()]).canPost).toBe(false)
+  })
+
+  it('blocks posting while any line is half filled, even if the totals match', () => {
+    const t = entryTotals([line('1', '5'), line('2', '', '5'), line('', '', '', 'memo')])
+    expect(t.balanced).toBe(true)
+    expect(t.invalidLines).toBe(1)
+    expect(t.canPost).toBe(false)
+  })
+
+  it('ignores blank rows', () => {
+    expect(entryTotals([line('1', '5'), blankLine(), line('2', '', '5'), blankLine()]).canPost).toBe(true)
+  })
+})
+
+describe('toRequestLines', () => {
+  it('drops blank rows and sends two-decimal strings and trimmed memos', () => {
+    expect(toRequestLines([line('12', '1,500'), blankLine(), line('1', '', '1500', '  rent  ')])).toEqual([
+      { accountId: 12, debit: '1500.00', credit: '0.00', memo: null },
+      { accountId: 1, debit: '0.00', credit: '1500.00', memo: 'rent' },
+    ])
+  })
+})

@@ -1,3 +1,6 @@
+# `docker compose up -d --build --wait` runs everything: web app http://localhost:3000, mail http://localhost:8025.
+# For back-end or front-end development, start only the services they need:
+#   docker compose up -d --wait postgres mailpit
 services:
   postgres:
     image: postgres:17-alpine
@@ -21,6 +24,42 @@ services:
     ports:
       - "${LEDGER_MAIL_PORT:-1025}:1025"
       - "${LEDGER_MAILPIT_UI_PORT:-8025}:8025"
+
+  backend:
+    build: ./backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    environment:
+      LEDGER_DB_URL: jdbc:postgresql://postgres:5432/ledger
+      LEDGER_MAIL_HOST: mailpit
+      LEDGER_MAIL_PORT: "1025"
+      # Links in emails point at the web app below.
+      LEDGER_APP_BASE_URL: http://localhost:${LEDGER_WEB_PORT:-3000}
+      # `dev` loads the demo businesses and logins (DESIGN.md §6.3). Set LEDGER_PROFILES= (empty) for an empty database.
+      SPRING_PROFILES_ACTIVE: ${LEDGER_PROFILES-dev}
+      # Unset = a random signing key per start (logins end when the container restarts).
+      LEDGER_JWT_SECRET: ${LEDGER_JWT_SECRET:-}
+      LEDGER_BOOTSTRAP_ADMIN_EMAIL: ${LEDGER_BOOTSTRAP_ADMIN_EMAIL:-}
+    # Published on 8081 so a back end started with ./mvnw can still use 8080. Swagger UI: http://localhost:8081/swagger-ui.html
+    ports:
+      - "${LEDGER_API_PORT:-8081}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/actuator/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${LEDGER_WEB_PORT:-3000}:80"
 
 volumes:
   postgres-data:

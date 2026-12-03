@@ -1,17 +1,17 @@
 # Ledger
 
-A multi-tenant **double-entry bookkeeping** application for small businesses, built with Java 21, Spring Boot 4 and
-PostgreSQL. A React + TypeScript front end is next.
+A multi-tenant **double-entry bookkeeping** application for small businesses, built with Java 21, Spring Boot 4,
+PostgreSQL, and a React + TypeScript front end.
 
 The goal is a simple, trustworthy core ledger that enforces real accounting rules: balanced entries, history that
 can't be changed, and exact money math. One installation hosts many businesses, and each business's books are fully
 isolated from the others.
 
-**Status:** the back-end REST API is complete through Phase 5 (accounts, journal entries, reports, businesses, roles,
-login, email invitations and password reset). The front end, CI and AWS deployment are the next phases (see
-[Roadmap](#roadmap)).
+**Status:** the app is complete through Phase 6: a REST API (accounts, journal entries, reports, businesses, roles,
+login, email invitations and password reset) and a React front end for all of it. `docker compose up` runs the whole
+thing. CI with end-to-end tests and AWS deployment are next, followed by fiscal-year close (see [Roadmap](#roadmap)).
 
-<!-- Add a screenshot here once the front end exists, e.g. ![Ledger dashboard](docs/screenshot.png) -->
+<!-- Add a screenshot here, e.g. ![Ledger dashboard](docs/screenshot.png) -->
 
 ---
 
@@ -35,8 +35,12 @@ login, email invitations and password reset). The front end, CI and AWS deployme
   takes effect on the very next request.
 - **Reports.** General ledger with running balances, trial balance, balance sheet (with current net income in equity)
   and income statement, computed live from the posted lines.
-- **Well tested.** About 250 unit and integration tests run against a real PostgreSQL (Testcontainers), including
-  tests that the database itself rejects bad data and that one business can never reach another's.
+- **A journal entry form that won't let you post a mistake.** Searchable account picker, live debit/credit totals,
+  the difference in red until it balances, and Post enabled only for a balanced entry with at least two valid lines.
+  Money is decimal math on strings in the browser too.
+- **Well tested.** About 250 back-end unit and integration tests run against a real PostgreSQL (Testcontainers),
+  including tests that the database itself rejects bad data and that one business can never reach another's. Vitest
+  and React Testing Library cover the front end's money handling, the journal form and the sign-in and routing flows.
 
 ---
 
@@ -58,25 +62,26 @@ login, email invitations and password reset). The front end, CI and AWS deployme
 | Database | PostgreSQL 17 (Docker), with row-level security for business isolation |
 | Migrations | Flyway |
 
-### Frontend (Phase 6, planned)
+### Frontend
 | Area | Technology |
 |---|---|
-| Framework | React + Vite |
+| Framework | React 19 + Vite |
 | Language | TypeScript (strict mode) |
 | Styling | Tailwind CSS |
 | Data & routing | TanStack Query, React Router |
 | Forms & validation | React Hook Form + Zod |
 | Money | decimal.js |
+| Serving | nginx (Docker), which also proxies `/api` to the back end |
 
 ### Testing
 | Layer | Tools |
 |---|---|
 | Backend | JUnit 5, Mockito, AssertJ, Testcontainers, JaCoCo coverage (80% minimum on the journal and report packages) |
-| Frontend (planned) | Vitest, React Testing Library |
+| Frontend | Vitest, React Testing Library |
 | End-to-end (planned) | Playwright |
 
 ### DevOps
-- Docker and Docker Compose (PostgreSQL and Mailpit)
+- Docker and Docker Compose (PostgreSQL, Mailpit, back end, front end)
 - GitHub Actions CI (Phase 7, planned)
 - AWS hosting (Phase 8, planned)
 
@@ -87,7 +92,7 @@ login, email invitations and password reset). The front end, CI and AWS deployme
 ```
 ┌──────────────────────┐      HTTPS / JSON + JWT      ┌──────────────────────────┐        SMTP
 │  React + TypeScript  │  ─────────────────────────▶  │   Spring Boot REST API   │  ─────────────▶  Mailpit (local)
-│  (planned, Phase 6)  │                              │  (Security, JPA,         │                  or SMTP service
+│  (served by nginx)   │                              │  (Security, JPA,         │                  or SMTP service
 │                      │  ◀─────────────────────────  │   Validation, Mail)      │
 └──────────────────────┘                              └────────────┬─────────────┘
                                                                    │ JPA / JDBC (as a restricted role)
@@ -106,27 +111,44 @@ See [`DESIGN.md`](DESIGN.md) for the full design: accounting rules, schema, API 
 
 ## Getting Started
 
-### Prerequisites
-- Java 21
-- Docker and Docker Compose
+### Quick start: everything in Docker
 
-Maven comes with the project (`./mvnw`).
+All you need is Docker.
 
-### 1. Start PostgreSQL and Mailpit
 ```bash
-docker compose up -d --wait
+docker compose up -d --build --wait
 ```
 
-### 2. Run the backend with demo data
-```bash
-cd backend
-./mvnw spring-boot:run "-Dspring-boot.run.profiles=dev"
-```
-Flyway applies the database migrations on startup; the `dev` profile also loads two demo businesses.
-
-- API: http://localhost:8080/api/v1
-- Swagger UI: http://localhost:8080/swagger-ui.html
+- App: http://localhost:3000
 - Mailpit (inbox for invitation and password-reset emails): http://localhost:8025
+- API and Swagger UI: http://localhost:8081/swagger-ui.html
+
+Compose starts the back end with the `dev` profile, which loads two demo businesses. Sign in with one of the demo
+logins below.
+
+### Development setup
+
+Prerequisites: Java 21, Node.js 22+, Docker. Maven comes with the project (`./mvnw`).
+
+1. Start only PostgreSQL and Mailpit:
+   ```bash
+   docker compose up -d --wait postgres mailpit
+   ```
+2. Run the back end with demo data (Flyway applies the migrations on startup):
+   ```bash
+   cd backend
+   ./mvnw spring-boot:run "-Dspring-boot.run.profiles=dev"
+   ```
+   API: http://localhost:8080/api/v1, Swagger UI: http://localhost:8080/swagger-ui.html
+3. Run the front end (it proxies `/api` to the back end on port 8080):
+   ```bash
+   cd frontend
+   npm ci
+   npm run dev
+   ```
+   App: http://localhost:5173. Links in emails point here by default.
+
+### Demo logins
 
 Demo logins (`dev` profile only):
 
@@ -137,7 +159,7 @@ Demo logins (`dev` profile only):
 | `second@ledger.local` | `second1234` | Business admin of Second Company |
 | `admin@ledger.local` | `admin1234` | System admin |
 
-Try it:
+Or try the API directly (with the development setup on port 8080):
 ```bash
 curl -s -X POST localhost:8080/api/v1/auth/login -H 'Content-Type: application/json' \
   -d '{"email":"demo@ledger.local","password":"demo1234"}'
@@ -151,8 +173,11 @@ it, login tokens stop working whenever the app restarts.
 
 ### Running tests
 ```bash
-# Unit + integration tests and the coverage check (Docker must be running for Testcontainers)
+# Back end: unit + integration tests and the coverage check (Docker must be running for Testcontainers)
 cd backend && ./mvnw verify
+
+# Front end: type check and Vitest tests
+cd frontend && npm run typecheck && npm test
 ```
 
 ---
@@ -167,11 +192,15 @@ The project is being built in phases (details in [`DESIGN.md`](DESIGN.md) §10).
 - [x] Phase 3: journal entries API (posting rules, reversals)
 - [x] Phase 4: general ledger and financial reports
 - [x] Phase 5: multiple businesses with row-level security, roles and JWT login, email invitations and password reset
-- [ ] Phase 6: React + TypeScript front end
+- [x] Phase 6: React + TypeScript front end, and Docker images for the whole app
 - [ ] Phase 7: GitHub Actions CI and Playwright end-to-end tests
 - [ ] Phase 8: deploy to AWS
+- [ ] Phase 9: year end. Each business sets its fiscal year-end month and a Retained Earnings account. The balance
+  sheet and trial balance then show prior years' income in retained earnings and only this year's as current net
+  income, computed live with no closing entries. A lock date that a business admin can move rejects postings into
+  closed periods, in the service and in the database.
 
-Possible next steps after that: period close, bank CSV import and reconciliation, an audit event log, report export.
+Possible next steps after that: bank CSV import and reconciliation, an audit event log, report export.
 
 ---
 

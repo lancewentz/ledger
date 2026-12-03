@@ -1,9 +1,10 @@
 # Ledger — Double-Entry Accounting System
 
-**Design Document — v1.1**
+**Design Document — v1.2**
 **Author:** Lance
 **Status:** v1.0 implemented through Phase 4. v1.1 (multiple businesses, roles, invitations) approved and implemented
-through Phase 5c. Notes marked *as built* record where the implementation differs from the original text.
+through Phase 6 (front end). v1.2 (fiscal year and year end) approved, to be built as Phase 9 after Phase 8. Notes
+marked *as built* record where the implementation differs from the original text.
 
 ### Revision history
 
@@ -11,6 +12,7 @@ through Phase 5c. Notes marked *as built* record where the implementation differ
 |---|---|
 | 1.0 | Single business, any logged-in user can do everything. |
 | 1.1 | Online app hosting many businesses: shared tables with `business_id` plus PostgreSQL row-level security; three roles (system admin, business admin, user); users can belong to several businesses; email invitations and password reset; business suspension. Phase 5 is split into 5a–5c. Changed sections: §1, §2, §3, §4, §5.2, §5.4 (new), §6.3, §6.4 (new), §7, §8, §9, §10, §11, §12. |
+| 1.2 | Fiscal year and year end, replacing stretch goal "period close": a per-business fiscal year-end month, a designated Retained Earnings account, a **computed** year-end close (reports split equity into retained earnings and current-year net income; no closing entries are posted), and a **lock date** that rejects postings into closed periods (R11). New Phase 9 after Phase 8. Changed sections: §1, §5.2, §5.3, §5.4, §5.5 (new), §6.5 (new), §7.3, §7.4, §7.5, §7.7, §8, §9, §10, §11, §12. |
 
 ---
 
@@ -33,6 +35,8 @@ This is also a **portfolio project**. The code should show modern, production-qu
   in the database as well as in the application (§5.4).
 - Three roles: system admin, business admin, user (§5.4). One person can belong to several businesses.
 - Onboard users by email invitation; let users reset a forgotten password by email.
+- Close a fiscal year: reports carry prior years' income in Retained Earnings, and a lock date protects closed
+  periods from new postings (§5.5, Phase 9).
 - Run locally with one command (`docker compose up`).
 - Run tests automatically on every push to GitHub.
 
@@ -43,7 +47,8 @@ This is also a **portfolio project**. The code should show modern, production-qu
 - Permissions finer than the three roles (e.g. a read-only role; see §11)
 - System admins reading a business's books (they manage businesses and users only)
 - Single sign-on, multi-factor authentication, changing a user's email address
-- Period closing (planned stretch goal, see §11)
+- Closing entries posted to the journal (the year-end close is computed in reports, §5.5)
+- Monthly or other sub-year periods; the lock date is a single date, not a period table
 
 ---
 
@@ -78,7 +83,7 @@ Read this section before writing any code.
 | Auth | Spring Security + JWT | Stateless; BCrypt password hashing. JWTs are signed and verified with `spring-boot-starter-oauth2-resource-server` (Nimbus JOSE), HS256 |
 | Email | `spring-boot-starter-mail` (SMTP) | Invitations and password reset. Local development uses **Mailpit** (`axllent/mailpit`) in Compose to catch outgoing mail; tests use a fake sender |
 | Language (front end) | TypeScript (strict mode) | |
-| UI framework | React 18+ with Vite | |
+| UI framework | React 18+ with Vite | As built: React 19, Vite 8 |
 | Server state | TanStack Query | Data fetching and caching |
 | Routing | React Router | |
 | Styling | Tailwind CSS | |
@@ -169,9 +174,13 @@ These rules must **never** be violated. Enforce each one in the service layer **
 | R8 | A reversal entry swaps every line's debit and credit, references the original, and an entry can be reversed **only once**. | Service + DB unique constraint |
 | R9 | Entry numbers are sequential **per business**, start at 1, have no gaps, and are never reused. *(v1.0: one global sequence.)* | DB trigger + per-business counter (§6.4) |
 | R10 | An entry, its lines, the accounts they post to, an account's parent, and a reversal's original all belong to the **same business**. | DB composite foreign keys + service |
+| R11 | An entry's date must be **after the business's lock date** (`locked_through`), when one is set. Reversals included. *(v1.2)* | Service + DB trigger (§6.5) |
 
 ### 5.3 Correcting Mistakes
 There is no edit. To fix a posted entry, the user **reverses** it (which creates a mirror-image entry dated today, or a chosen date) and then posts a new, correct entry. This keeps a full audit trail. It is standard accounting practice and a deliberate design decision.
+
+A reversal is a new entry, so it follows R11: an entry in a locked period can still be reversed, but the reversal must
+be dated after the lock date. The default date (today) normally is.
 
 ### 5.4 Businesses, Users and Roles *(new in v1.1)*
 
@@ -190,7 +199,7 @@ different role in each. A membership can be deactivated, which removes the user 
 | Role | Scope | Can |
 |---|---|---|
 | **System admin** | The whole installation; no memberships | Onboard businesses (create one and invite its first business admin); rename, suspend and reactivate businesses; invite more system admins; deactivate and reactivate users globally; add a business admin to a business, or resend an invitation, to fix a lockout. **Cannot** read or change any business's books. |
-| **Business admin** | One business, through a membership | Everything a user can, plus: invite users and business admins to that business, change members' roles, deactivate and reactivate memberships, resend invitations. |
+| **Business admin** | One business, through a membership | Everything a user can, plus: invite users and business admins to that business, change members' roles, deactivate and reactivate memberships, resend invitations. Set the business's fiscal year-end month, Retained Earnings account and lock date (§5.5, v1.2). |
 | **User** | One business, through a membership | All accounting functions in that business: accounts, journal entries, reversals, ledger, reports. Can see the member list. Cannot change members. |
 
 Access rules:
@@ -228,6 +237,38 @@ Onboarding and passwords:
     so an expired bootstrap link is fixed by restarting.
   - No password ever appears in configuration, migrations or logs.
   - The `dev` profile seeds a ready-to-use system admin instead.
+
+### 5.5 Fiscal Year and Year End *(new in v1.2)*
+
+Each business has three year-end settings, all changed by a business admin (§7.5):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| Fiscal year-end month | 12 (December) | The fiscal year ends on the **last day** of this month. A fiscal year is named by the calendar year it ends in (a year ending 2027-06-30 is FY2027). |
+| Retained Earnings account | none | An **EQUITY** account of the same business. Optional. |
+| Lock date (`locked_through`) | none | Entries dated on or before it are rejected (R11). |
+
+**Fiscal year start.** For a date `d`, `fyStart(d)` is the first day of the month after the year-end month, in the
+latest year where that day is on or before `d`. With a June year end: `fyStart(2027-03-15) = 2026-07-01`,
+`fyStart(2027-07-01) = 2027-07-01`.
+
+**Computed year-end close.** No closing entries are posted. Revenue and expense accounts keep their full history, and
+the reports split equity at `fyStart(asOf)`:
+- **Prior years' income** = revenue − expense dated before `fyStart(asOf)`. It is added to the Retained Earnings
+  account's own balance and shown on that account's line. With no Retained Earnings account set, it is shown on a
+  computed line named "Retained earnings".
+- **Current year net income** = revenue − expense dated from `fyStart(asOf)` through `asOf`, shown on a computed line.
+- Totals are unchanged by the split, so the balance sheet and trial balance balance exactly as before.
+- Changing the year-end month or the Retained Earnings account changes how **all** reports, including past dates,
+  split equity (never the totals). That is intended: nothing is stored, so nothing needs re-closing. The settings page
+  says so.
+
+**Lock date.**
+- A business admin sets it to close a period, typically the last day of a fiscal year once that year is filed.
+- It must be **today or earlier** (by the injected `Clock`); null means nothing is locked.
+- It can move **forward or back**. Moving it back reopens a period. Every change records when and by whom
+  (`locked_through_changed_at`, `locked_through_changed_by`); a full history waits for the audit log (§11).
+- It is independent of the fiscal year: it can be any date, such as a month end.
 
 ---
 
@@ -461,6 +502,51 @@ New SQLSTATEs to map in the error layer:
   is only a backstop and maps to the same response.
 - **A4 and A5 triggers → `23514`,** with constraint `business_has_admin` or `system_has_admin`. Both map to 409.
 
+### 6.5 Year End (V9) *(new in v1.2)*
+
+V9 is the next free migration number when Phase 9 starts; if Phase 7 or 8 add migrations, it moves up, and so does its
+dev seed (`V9_1`).
+
+```sql
+-- V9__year_end.sql (Phase 9), abridged
+ALTER TABLE business
+    ADD COLUMN fiscal_year_end_month        SMALLINT    NOT NULL DEFAULT 12
+                                            CHECK (fiscal_year_end_month BETWEEN 1 AND 12),
+    ADD COLUMN retained_earnings_account_id BIGINT,
+    ADD COLUMN locked_through               DATE,
+    ADD COLUMN locked_through_changed_at    TIMESTAMPTZ,
+    ADD COLUMN locked_through_changed_by    BIGINT REFERENCES app_user(id),
+    -- R10-style: the account must belong to this business
+    ADD FOREIGN KEY (retained_earnings_account_id, id) REFERENCES account(id, business_id);
+
+-- Backfill: a business with an EQUITY account coded '3900' gets it as its Retained Earnings account.
+
+-- Retained Earnings must be EQUITY (constraint retained_earnings_is_equity, SQLSTATE 23514), checked by triggers on
+--   business (INSERT/UPDATE OF retained_earnings_account_id) and account (UPDATE OF type).
+--   SECURITY DEFINER with a fixed search_path, so the check sees the account whatever row-level security shows.
+
+-- R11: CREATE OR REPLACE the R9 numbering function so the same statement that locks the business row also reads
+--   the lock date:
+--   UPDATE business SET next_entry_number = next_entry_number + 1
+--    WHERE id = NEW.business_id
+--   RETURNING next_entry_number - 1, locked_through INTO NEW.entry_number, v_locked_through;
+--   IF v_locked_through IS NOT NULL AND NEW.entry_date <= v_locked_through THEN
+--     RAISE ... USING ERRCODE = '23514', CONSTRAINT = 'journal_entry_period_open';
+--   END IF;
+-- Changing the lock date updates the same row, so a posting and a lock change are serialized: a posting can never
+-- slip in under a lock date set by a transaction that committed first. Keeping R11 inside the R9 function (rather
+-- than a separate trigger) means trigger firing order (alphabetical by name) can't put the check before the lock.
+```
+
+New SQLSTATEs to map in the error layer:
+- **`journal_entry_period_open` (`23514`) → 422 `period-locked`.** The service checks R11 first; the trigger is the
+  backstop.
+- **`retained_earnings_is_equity` (`23514`) → 422 `retained-earnings-not-equity`.** Also checked first in the service,
+  including when an account's type change would hit it.
+
+The `V9_1` dev seed sets the demo businesses' Retained Earnings account to `3900` and adds entries in the previous
+fiscal year, so the demo shows prior-year income in retained earnings.
+
 ---
 
 ## 7. REST API
@@ -527,8 +613,8 @@ All paths below are under `/businesses/{businessId}`.
 |---|---|---|
 | GET | `/journal-entries` | List. Filters: `from`, `to`, `accountId`, `q` |
 | GET | `/journal-entries/{id}` | Entry with lines |
-| POST | `/journal-entries` | Create and post (validated against R1–R6, R10) |
-| POST | `/journal-entries/{id}/reverse` | Create a reversing entry. Body: `{ "entryDate": "...", "description": "..." }` (both optional) |
+| POST | `/journal-entries` | Create and post (validated against R1–R6, R10, R11) |
+| POST | `/journal-entries/{id}/reverse` | Create a reversing entry. Body: `{ "entryDate": "...", "description": "..." }` (both optional). The date must be after the lock date (R11) |
 
 There is no PUT or DELETE (R5).
 
@@ -564,13 +650,13 @@ All paths below are under `/businesses/{businessId}`.
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/reports/trial-balance?asOf=` | Each account with a debit or credit balance; totals must match |
-| GET | `/reports/balance-sheet?asOf=` | Assets = Liabilities + Equity. Equity includes **current net income** (revenue − expense since the start of time, or since the fiscal year start once period close exists) as a computed line |
-| GET | `/reports/income-statement?from=&to=` | Revenue, expenses, net income |
+| GET | `/reports/trial-balance?asOf=` | Each account with a debit or credit balance; totals must match. *(v1.2:)* revenue and expense rows cover the current fiscal year only (`fyStart(asOf)` to `asOf`); prior years' income is folded into the Retained Earnings row, or a computed "Retained earnings" row (§5.5) |
+| GET | `/reports/balance-sheet?asOf=` | Assets = Liabilities + Equity. *(v1.2:)* equity shows the Retained Earnings line including prior years' income, and a computed "Current year net income" line (§5.5). Response fields `retainedEarnings` (new: the Retained Earnings line's amount) and `currentNetIncome` (now the current fiscal year only; v1.1 was all time) |
+| GET | `/reports/income-statement?from=&to=` | Revenue, expenses, net income. Unchanged in v1.2: the range is always explicit (the front end defaults it to the fiscal year to date) |
 
 Each report response includes a `generatedAt` timestamp and a `balanced` boolean where it applies. If a report is ever out of balance, that is a bug, and a test must catch it.
 
-### 7.5 Members (business admins) *(new in v1.1)*
+### 7.5 Members and Settings (business admins) *(new in v1.1; settings v1.2)*
 
 All paths below are under `/businesses/{businessId}`. Any member can `GET`; the rest need `BUSINESS_ADMIN` (else 403).
 
@@ -583,6 +669,8 @@ All paths below are under `/businesses/{businessId}`. Any member can `GET`; the 
 | POST | `/members/{userId}/deactivate` | Deactivate the membership (A4) |
 | POST | `/members/{userId}/activate` | Reactivate the membership |
 | POST | `/members/{userId}/resend-invitation` | New activation link for an `INVITED` user; 409 otherwise *(Phase 5c)* |
+| GET | `/settings` | Year-end settings (§5.5): `{fiscalYearEndMonth, retainedEarningsAccount: {id, code, name} \| null, lockedThrough, lockedThroughChangedAt, lockedThroughChangedBy: {id, displayName} \| null, currentFiscalYear: {start, end}}` *(Phase 9)* |
+| PUT | `/settings` | `{fiscalYearEndMonth, retainedEarningsAccountId, lockedThrough}` (full replace; nulls allowed except the month) → the settings. Month outside 1–12 → 400. Unknown account or another business's → 422. Not EQUITY → 422 `retained-earnings-not-equity`. Lock date after today → 422 `lock-date-in-future`. The `lockedThroughChanged*` fields change only when the lock date does *(Phase 9)* |
 
 ### 7.6 System administration *(new in v1.1)*
 
@@ -615,7 +703,7 @@ All paths below are under `/admin` and need a system admin (else 403). None of t
 | 403 | Authenticated but not allowed: business suspended (A2), user calling a business-admin endpoint, non-system-admin calling `/admin` |
 | 404 | Resource not found, **or** a business the caller is not an active member of (A1). A system admin calling a business data endpoint also gets 404 |
 | 409 | Conflict: duplicate account code, entry already reversed, already a member, last business admin (A4), last system admin (A5) |
-| 422 | Business-rule violation (R1–R6, R10), invalid or expired email token |
+| 422 | Business-rule violation (R1–R6, R10, R11 `period-locked`), invalid or expired email token, invalid year-end settings (`retained-earnings-not-equity`, `lock-date-in-future`) |
 
 ---
 
@@ -637,9 +725,10 @@ All paths below are under `/admin` and need a system admin (else 403). None of t
 | `/b/:businessId/journal/new` | Journal entry form |
 | `/b/:businessId/journal/:id` | Entry detail with a "Reverse" button |
 | `/b/:businessId/reports/trial-balance` | Trial balance with as-of date |
-| `/b/:businessId/reports/balance-sheet` | Balance sheet with as-of date |
-| `/b/:businessId/reports/income-statement` | Income statement with date range |
+| `/b/:businessId/reports/balance-sheet` | Balance sheet with as-of date (v1.2: Retained Earnings and Current year net income lines) |
+| `/b/:businessId/reports/income-statement` | Income statement with date range (v1.2: defaults to the fiscal year to date) |
 | `/b/:businessId/members` | Member list; invite, change role, deactivate, resend (actions shown to business admins only) |
+| `/b/:businessId/settings` | *(v1.2)* Fiscal year-end month, Retained Earnings account (EQUITY accounts only), lock date with a "Lock through end of last fiscal year" shortcut and who last changed it. Editable by business admins, read-only for users. Warns that changing the month or account re-splits equity on all reports |
 | `/admin/businesses`, `/admin/businesses/:id` | Business list, onboarding form, suspend/reactivate, members, add admin |
 | `/admin/users` | User list, deactivate/reactivate, invite system admin |
 | `/account` | Own display name and password |
@@ -649,6 +738,8 @@ All paths below are under `/admin` and need a system admin (else 403). None of t
 - Entering a debit clears the credit on that row, and the reverse.
 - A live footer shows total debits, total credits, and the difference. The difference is highlighted in red when non-zero.
 - The **Post** button is disabled until the entry is balanced and has at least 2 valid lines.
+- *(v1.2)* A date on or before the lock date shows an error next to the date and disables **Post** (rule in
+  `balance.ts`). The reverse dialog applies the same rule.
 - Server-side 422 errors are shown inline.
 
 ### 8.3 Conventions
@@ -658,6 +749,17 @@ All paths below are under `/admin` and need a system admin (else 403). None of t
   can work in different businesses because the business is in the URL.
 - A 403 `business-suspended` shows a "This business is suspended" page instead of the business's screens.
 - Amounts are right-aligned with two decimals and thousands separators. Negative amounts in reports use parentheses.
+- *As built (Phase 6):*
+  - The token lives in memory and is also kept in the tab's `sessionStorage`, so a reload (or a link opened from the
+    app) doesn't sign the user out; on load the app checks it with `/auth/me`. Closing the tab forgets it. Any 401 on
+    a request sent with the current token signs out, and the session also ends at `expiresAt`.
+  - `Referrer-Policy: no-referrer` is sent for every page (nginx header, dev-server header and a `<meta>` tag), not
+    only `/activate` and `/reset-password`.
+  - DTO types are written by hand in `frontend/src/api/types.ts`, not generated from the OpenAPI spec.
+  - The dashboard's "cash" is the sum of asset accounts whose name contains cash, bank, checking or savings (the
+    schema has no cash flag). Balances on the accounts page come from today's trial balance (one request).
+  - In Docker, nginx serves the built app and proxies `/api/` to the back end, and in development Vite's dev server
+    does the same, so the API needs no CORS.
 
 ---
 
@@ -665,7 +767,7 @@ All paths below are under `/admin` and need a system admin (else 403). None of t
 
 | Level | Tooling | Must Cover |
 |---|---|---|
-| Unit | JUnit 5, AssertJ, Mockito | Every posting rule R1–R10; balance math by account type; report calculations; token generation and expiry |
+| Unit | JUnit 5, AssertJ, Mockito | Every posting rule R1–R11; balance math by account type; report calculations; `fyStart` for every year-end month, leap days and year boundaries; token generation and expiry |
 | Integration | Spring Boot Test + Testcontainers (PostgreSQL) | Each REST endpoint (happy path and errors); DB triggers reject bad raw SQL; auth required; **isolation** (below); access rules A1–A7; invitation and reset flows using a fake mail sender that records sent messages |
 | Front-end | Vitest + React Testing Library | Journal form balancing logic; money formatting |
 | End-to-end | Playwright | Log in → create account → post entry → see it in the trial balance → reverse it → balances return to prior values. Plus: system admin onboards a business → invitation link (read from Mailpit's API) → activate → log in to that business |
@@ -680,6 +782,8 @@ All paths below are under `/admin` and need a system admin (else 403). None of t
 - **Concurrency:**
   - Two concurrent "demote the other admin" requests leave at least one admin (A4).
   - Concurrent postings in one business get gapless numbers (R9).
+  - A posting and a lock-date change in one business are serialized (R11): a posting dated inside the new lock
+    period can't commit after the lock change commits.
 
 **Test data.** Each test creates its own business through a helper, so tests no longer share accounts or totals. The
 v1.0 workarounds (unique codes per test, future-year dates) are no longer needed for new tests.
@@ -772,6 +876,12 @@ Complete in order. Each phase ends with passing tests and a commit.
 - Vite + React + TS + Tailwind scaffold; API client; all pages in §8.1.
 - Add the front end and back end to `docker-compose.yml`, so `docker compose up` runs everything.
 - **Done when:** the full flow works in the browser and Vitest tests pass.
+- *As built:*
+  - Versions: React 19, Vite 8, TypeScript 7, Tailwind 4, React Router 8, TanStack Query 5, React Hook Form 7, Zod 4.
+  - Supporting packages: `@tailwindcss/vite`, `@hookform/resolvers`, `jsdom`, `@testing-library/user-event` and
+    `@testing-library/jest-dom`. Lint uses oxlint, which came with the Vite template.
+  - Compose runs the back end on host port 8081 (so `./mvnw spring-boot:run` can keep 8080) and the web app on 3000,
+    with the `dev` profile by default. Local development starts only `postgres mailpit`.
 
 ### Phase 7 — CI and End-to-End
 - GitHub Actions: on push and PR, run back-end tests (with Testcontainers), front-end lint and type-check and tests, and build both Docker images.
@@ -789,13 +899,37 @@ Complete in order. Each phase ends with passing tests and a commit.
   credentials come from AWS Secrets Manager or SSM Parameter Store.
 - **Done when:** a public URL serves the app with demo data, and pushes to `main` deploy automatically.
 
+### Phase 9 — Year End *(v1.2)*
+- **Schema:** V9 and the `V9_1` dev seed (§6.5), including the R11 change to the numbering function and the
+  Retained Earnings triggers.
+- **Back end:**
+  - A pure `FiscalYear.startOf(date, endMonth)` in `report`.
+  - Settings endpoints (§7.5) in `business`, business admin only for `PUT`.
+  - R11 check in `JournalService` for postings and reversals; error mappings for both new constraints.
+  - Account updates refuse to change the type of the Retained Earnings account (422 `retained-earnings-not-equity`).
+  - Balance sheet and trial balance split equity at `fyStart(asOf)` (§5.5, §7.4).
+- **Front end:** settings page, balance sheet lines, income statement default range, lock-date rule in the journal
+  form and reverse dialog (§8); `types.ts` updated for the changed and new DTOs.
+- **Done when:**
+  - Over two or more fiscal years, the balance sheet and trial balance still balance; prior years' income appears in
+    Retained Earnings and only the current year's in Current year net income. Covered for a December and a
+    non-December year end, with and without a Retained Earnings account, and with direct postings to that account.
+  - R11 rejects postings and reversals dated on or before the lock date in the service (422 `period-locked`) and in
+    the trigger, also for the table owner (`TestBusinesses.asOwner`); a later-dated reversal of a locked entry works.
+  - The R11 concurrency test passes (§9).
+  - Moving the lock date back reopens the period and records who and when.
+  - Each settings validation rule is tested, and a user who is not a business admin gets 403 on `PUT`.
+  - Existing report tests are updated for the new meaning of `currentNetIncome`.
+  - Coverage stays at 80% or more in `journal`, `report` and `business`.
+
 ---
 
 ## 11. Stretch Goals (after v1)
 
 Pick one or two. Each adds a résumé-relevant skill.
 
-1. **Period close:** fiscal periods table; closing entries move net income to Retained Earnings; no postings into closed periods.
+1. ~~**Period close**~~ *(v1.2: moved into the plan as Phase 9, with a computed close and a lock date instead of a
+   periods table and closing entries; see §5.5.)*
 2. **Bank CSV import and reconciliation:** upload a bank statement, match transactions to ledger lines, flag unmatched items.
 3. **Audit event log:** publish domain events (`EntryPosted`, `EntryReversed`, `AccountDeactivated`, and from v1.1 `MemberInvited`, `MemberDeactivated`, `BusinessSuspended`) with Spring events, or Kafka for extra credit; store them in an append-only audit table.
 4. **Report export:** PDF and CSV downloads.
@@ -824,3 +958,5 @@ Pick one or two. Each adds a résumé-relevant skill.
 | Per-business counter row for entry numbers | Each business numbers from 1 with no gaps; a sequence can't do per-business numbering and leaves gaps on rollback |
 | Email invitation links, no temporary passwords | Passwords are never emailed or chosen by anyone except the user |
 | 404 for other businesses' ids | Doesn't reveal which business ids exist |
+| Computed year-end close, no closing entries *(v1.2)* | Matches "no stored balances": reports split equity at the fiscal year start on the fly, so income statements for past years stay intact, back-dated postings need no re-closing, and nothing special-cases a "closing" entry kind. QuickBooks and Xero work the same way |
+| Lock date checked inside the entry-numbering trigger *(v1.2)* | The business row lock that serializes numbering also serializes posting against lock changes, so no posting slips into a period locked by an earlier commit |

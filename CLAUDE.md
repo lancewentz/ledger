@@ -7,13 +7,17 @@ writing code.** Work one phase (§10) at a time and stop at the end of each phas
 
 | Task | Command (run from repo root unless noted) |
 |---|---|
-| Start PostgreSQL + Mailpit | `docker compose up -d --wait` |
+| Run everything in Docker | `docker compose up -d --build --wait` → web app http://localhost:3000 (demo data, `dev` profile), API/Swagger on 8081 |
+| Start only PostgreSQL + Mailpit (for local dev) | `docker compose up -d --wait postgres mailpit` |
 | Stop them | `docker compose stop` (`docker compose down -v` also wipes the data) |
 | Read emails the app sent | Mailpit UI http://localhost:8025 (invitation and reset links) |
+| Front-end setup | `cd frontend; npm ci` (Node 22+) |
+| Run front end | `cd frontend; npm run dev` → http://localhost:5173 (proxies `/api` to `localhost:8080`, or `LEDGER_API_URL`) |
+| Front-end tests / type check / lint | `cd frontend; npm test` / `npm run typecheck` / `npm run lint` |
 | Run backend | `cd backend; ./mvnw spring-boot:run` → http://localhost:8080/actuator/health |
 | Run backend with demo data | `cd backend; ./mvnw spring-boot:run "-Dspring-boot.run.profiles=dev"` (logins in DESIGN.md §6.3, e.g. `demo@ledger.local` / `demo1234`, system admin `admin@ledger.local` / `admin1234`) |
 | Run backend with a throwaway DB | `cd backend; ./mvnw spring-boot:test-run` (Testcontainers, no Compose needed) |
-| **Full test/check** (used by `;c`) | `cd backend; ./mvnw -B verify` |
+| **Full test/check** (used by `;c`) | `cd backend; ./mvnw -B verify && cd ../frontend && npm run typecheck && npm test` |
 | Coverage report | Produced by `verify` at `backend/target/site/jacoco/index.html`. `verify` fails below 80% line coverage in `journal` or `report` (DESIGN.md §9) |
 
 Docker must be running for the tests (Testcontainers) and for Compose.
@@ -27,6 +31,15 @@ Docker must be running for the tests (Testcontainers) and for Compose.
 - PostgreSQL 17 (`postgres:17-alpine`), the same image in `docker-compose.yml` and `TestcontainersConfiguration`. Keep
   them in sync.
 - Maven via wrapper only (`./mvnw`); no global Maven install is assumed.
+- Front end (`frontend/`, Phase 6): Vite 8, React 19, TypeScript 7 (strict, `noUncheckedIndexedAccess`), Tailwind 4
+  (`@tailwindcss/vite`), TanStack Query 5, React Router 8 (`createBrowserRouter`, components only, no loaders), React
+  Hook Form 7 + Zod 4 (`@hookform/resolvers`), decimal.js; Vitest 5 + Testing Library + jsdom. Lint is oxlint (from
+  the Vite template). On this Windows ARM64 machine, Windows Application Control blocks oxlint's native binary, so
+  `npm run lint` fails locally; it runs in Linux (Docker/CI).
+- Docker: `backend/Dockerfile` (Maven build, JRE runtime, tests skipped in the image) and `frontend/Dockerfile`
+  (Node build, nginx serving `dist/` and proxying `/api/` to `backend:8080`, see `frontend/nginx.conf`). Compose ports:
+  web `LEDGER_WEB_PORT` (3000), API `LEDGER_API_PORT` (8081), plus the DB/Mailpit ports above; `LEDGER_PROFILES`
+  (default `dev`).
 
 ## Conventions
 
@@ -117,6 +130,21 @@ Docker must be running for the tests (Testcontainers) and for Compose.
 - Money out: `Money.format(amount)` → `"1500.00"` string fields in DTOs.
 - Accounts: a parent must have the same type as its children; `code`/`type` are locked once an account has postings.
 - OpenAPI: springdoc 3.x (`/v3/api-docs`, `/swagger-ui.html`).
+- **Front end (Phase 6).**
+  - All HTTP goes through `src/api/client.ts` (`request`, `ApiError` with the Problem Details body and `slug`); one
+    function per endpoint in `src/api/endpoints.ts`; DTO types in `src/api/types.ts` (hand-written to match the Java
+    records; keep them in sync when a DTO changes).
+  - Money: strings from the API, `decimal.js` for any math (`src/lib/money.ts`: `parseAmount` rejects more than two
+    decimals, `formatMoney` adds separators and `(…)` with `parens`). Never `Number()`/`parseFloat` an amount.
+  - Business pages live under `/b/:businessId` (`BusinessLayout` resolves it from `/auth/me` businesses and provides
+    `useBusiness()`); never put a business id in a request body. Query keys start with `businessKey(id, ...)`
+    (`['b', id, ...]`) so `invalidateQueries({ queryKey: businessKey(id) })` refreshes a business after a change.
+  - Session: token in memory (`client.ts`), mirrored to `sessionStorage` for reloads (`features/auth/session.ts`),
+    checked with `/auth/me` on load. Any 401 with the current token signs out. A `business-suspended` error anywhere
+    re-reads `/auth/me` (`queryClient.ts` → `api/events.ts`) so the suspended page shows.
+  - The journal form's rules live in `features/journal/balance.ts` (pure, unit-tested); the form only renders them.
+  - Tests: unit tests next to the code (`*.test.ts(x)`); app-level tests use `src/test/appHarness.tsx` (`mockApi`
+    keyed by `"METHOD /path"`, `renderApp(path)`, `storeSession()`).
 - Conventional commits (`feat:`, `fix:`, `test:`, `docs:`, `chore:`, `refactor:`).
 
 ## Progress
@@ -129,3 +157,9 @@ Docker must be running for the tests (Testcontainers) and for Compose.
 - [x] Phase 5a: businesses and isolation (DESIGN.md v1.1: §5.4, §6.4)
 - [x] Phase 5b: authentication and roles
 - [x] Phase 5c: invitations and password reset (mail)
+- [x] Phase 6: front end
+- [ ] Phase 7: CI and end-to-end
+- [ ] Phase 8: deploy to AWS
+- [ ] Phase 9: year end (DESIGN.md v1.2: §5.5, §6.5). Planned changes to keep in mind before then: rule R11 (lock
+  date) goes inside the R9 numbering trigger function; `currentNetIncome` will mean the current fiscal year only; the
+  next migration after Phase 7/8's is the year-end one (`V9` if those add none).
