@@ -44,7 +44,8 @@ Docker must be running for the tests (Testcontainers) and for Compose.
 - End-to-end (`e2e/`, Phase 7): Playwright (`@playwright/test`, Chromium only) with its own `package.json` and lock
   file, TypeScript checked with `npm run typecheck` (imports use `.ts` extensions). CI uses Node 24 (as in
   `frontend/Dockerfile`). Dependabot (`.github/dependabot.yml`) opens weekly grouped updates for Actions, Maven, npm
-  (`frontend`, `e2e`) and the Dockerfiles' base images.
+  (`frontend`, `e2e`) and the Dockerfiles' base images. Major updates of the `eclipse-temurin` and `node`
+  images are ignored: the images stay on Java 21 and Node 24 (LTS) until an upgrade is done on purpose.
 - Docker: `backend/Dockerfile` (Maven build, JRE runtime, tests skipped in the image) and `frontend/Dockerfile`
   (Node build, nginx serving `dist/` and proxying `/api/` to `backend:8080`, see `frontend/nginx.conf`). Compose ports:
   web `LEDGER_WEB_PORT` (3000), API `LEDGER_API_PORT` (8081), plus the DB/Mailpit ports above; `LEDGER_PROFILES`

@@ -39,6 +39,14 @@ updates:
     directories: [/backend, /frontend]
     schedule:
       interval: weekly
+    ignore:
+      # Stay on the long-term-support lines that CI tests (Java 21, Node 24). A new major is an upgrade to do on
+      # purpose, together with pom.xml and the CI setup steps, not a Dependabot bump: Java 24 and Node 25 were
+      # short-term releases whose images stopped getting updates.
+      - dependency-name: eclipse-temurin
+        update-types: [version-update:semver-major]
+      - dependency-name: node
+        update-types: [version-update:semver-major]
     groups:
       docker:
         update-types: [minor, patch]
