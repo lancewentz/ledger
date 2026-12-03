@@ -1,5 +1,7 @@
 # Ledger
 
+[![CI](https://github.com/lancewentz/ledger/actions/workflows/ci.yml/badge.svg)](https://github.com/lancewentz/ledger/actions/workflows/ci.yml)
+
 A multi-tenant **double-entry bookkeeping** application for small businesses, built with Java 21, Spring Boot 4,
 PostgreSQL, and a React + TypeScript front end.
 
@@ -7,9 +9,10 @@ The goal is a simple, trustworthy core ledger that enforces real accounting rule
 can't be changed, and exact money math. One installation hosts many businesses, and each business's books are fully
 isolated from the others.
 
-**Status:** the app is complete through Phase 6: a REST API (accounts, journal entries, reports, businesses, roles,
-login, email invitations and password reset) and a React front end for all of it. `docker compose up` runs the whole
-thing. CI with end-to-end tests and AWS deployment are next, followed by fiscal-year close (see [Roadmap](#roadmap)).
+**Status:** the app is complete through Phase 7: a REST API (accounts, journal entries, reports, businesses, roles,
+login, email invitations and password reset), a React front end for all of it, and GitHub Actions CI that runs every
+test plus Playwright end-to-end tests against the app in Docker. `docker compose up` runs the whole thing. AWS
+deployment is next, followed by fiscal-year close (see [Roadmap](#roadmap)).
 
 <!-- Add a screenshot here, e.g. ![Ledger dashboard](docs/screenshot.png) -->
 
@@ -41,6 +44,7 @@ thing. CI with end-to-end tests and AWS deployment are next, followed by fiscal-
 - **Well tested.** About 250 back-end unit and integration tests run against a real PostgreSQL (Testcontainers),
   including tests that the database itself rejects bad data and that one business can never reach another's. Vitest
   and React Testing Library cover the front end's money handling, the journal form and the sign-in and routing flows.
+  Playwright end-to-end tests drive the real app in a browser, including reading an invitation email from Mailpit.
 
 ---
 
@@ -78,11 +82,13 @@ thing. CI with end-to-end tests and AWS deployment are next, followed by fiscal-
 |---|---|
 | Backend | JUnit 5, Mockito, AssertJ, Testcontainers, JaCoCo coverage (80% minimum on the journal and report packages) |
 | Frontend | Vitest, React Testing Library |
-| End-to-end (planned) | Playwright |
+| End-to-end | Playwright (Chromium), against the app in Docker Compose; Mailpit's API for emails |
 
 ### DevOps
 - Docker and Docker Compose (PostgreSQL, Mailpit, back end, front end)
-- GitHub Actions CI (Phase 7, planned)
+- GitHub Actions CI on every push and pull request: back-end tests with coverage, front-end lint, type check, tests
+  and build, then both Docker images and the end-to-end tests
+- Dependabot: weekly updates for Actions, Maven, npm and Docker base images
 - AWS hosting (Phase 8, planned)
 
 ---
@@ -178,7 +184,13 @@ cd backend && ./mvnw verify
 
 # Front end: type check and Vitest tests
 cd frontend && npm run typecheck && npm test
+
+# End-to-end: start the app in Docker first, then run Playwright (details in e2e/README.md)
+docker compose up -d --build --wait
+cd e2e && npm ci && npx playwright install chromium && npm test
 ```
+
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs all of these on every push and pull request.
 
 ---
 
@@ -193,7 +205,7 @@ The project is being built in phases (details in [`DESIGN.md`](DESIGN.md) §10).
 - [x] Phase 4: general ledger and financial reports
 - [x] Phase 5: multiple businesses with row-level security, roles and JWT login, email invitations and password reset
 - [x] Phase 6: React + TypeScript front end, and Docker images for the whole app
-- [ ] Phase 7: GitHub Actions CI and Playwright end-to-end tests
+- [x] Phase 7: GitHub Actions CI and Playwright end-to-end tests
 - [ ] Phase 8: deploy to AWS
 - [ ] Phase 9: year end. Each business sets its fiscal year-end month and a Retained Earnings account. The balance
   sheet and trial balance then show prior years' income in retained earnings and only this year's as current net

@@ -17,6 +17,9 @@ writing code.** Work one phase (§10) at a time and stop at the end of each phas
 | Run backend | `cd backend; ./mvnw spring-boot:run` → http://localhost:8080/actuator/health |
 | Run backend with demo data | `cd backend; ./mvnw spring-boot:run "-Dspring-boot.run.profiles=dev"` (logins in DESIGN.md §6.3, e.g. `demo@ledger.local` / `demo1234`, system admin `admin@ledger.local` / `admin1234`) |
 | Run backend with a throwaway DB | `cd backend; ./mvnw spring-boot:test-run` (Testcontainers, no Compose needed) |
+| End-to-end tests | Start the app (`docker compose up -d --build --wait`), then `cd e2e; npm ci; npx playwright install chromium; npm test` (Chromium runs on this machine). `E2E_BASE_URL` / `MAILPIT_URL` override `localhost:3000` / `localhost:8025` |
+| Lint the front end here | `npm run lint` is blocked locally (see Stack). Same check in Linux: `docker run --rm -v "${PWD}/frontend:/src:ro" node:24-alpine sh -c "mkdir /w && cd /src && tar cf - --exclude=node_modules --exclude=dist . \| tar xf - -C /w && cd /w && npx -y oxlint@<version in package-lock>"` |
+| CI | `.github/workflows/ci.yml` on every push and PR: jobs `backend` (`./mvnw -B verify`), `frontend` (lint, typecheck, test, build), then `e2e` (Compose + Playwright). Check a run with `gh run list` / `gh run view --log-failed` |
 | **Full test/check** (used by `;c`) | `cd backend; ./mvnw -B verify && cd ../frontend && npm run typecheck && npm test` |
 | Coverage report | Produced by `verify` at `backend/target/site/jacoco/index.html`. `verify` fails below 80% line coverage in `journal` or `report` (DESIGN.md §9) |
 
@@ -35,7 +38,11 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   (`@tailwindcss/vite`), TanStack Query 5, React Router 8 (`createBrowserRouter`, components only, no loaders), React
   Hook Form 7 + Zod 4 (`@hookform/resolvers`), decimal.js; Vitest 5 + Testing Library + jsdom. Lint is oxlint (from
   the Vite template). On this Windows ARM64 machine, Windows Application Control blocks oxlint's native binary, so
-  `npm run lint` fails locally; it runs in Linux (Docker/CI).
+  `npm run lint` fails locally; it runs in Linux (Docker/CI). Warnings don't fail it; errors do.
+- End-to-end (`e2e/`, Phase 7): Playwright (`@playwright/test`, Chromium only) with its own `package.json` and lock
+  file, TypeScript checked with `npm run typecheck` (imports use `.ts` extensions). CI uses Node 24 (as in
+  `frontend/Dockerfile`). Dependabot (`.github/dependabot.yml`) opens weekly grouped updates for Actions, Maven, npm
+  (`frontend`, `e2e`) and the Dockerfiles' base images.
 - Docker: `backend/Dockerfile` (Maven build, JRE runtime, tests skipped in the image) and `frontend/Dockerfile`
   (Node build, nginx serving `dist/` and proxying `/api/` to `backend:8080`, see `frontend/nginx.conf`). Compose ports:
   web `LEDGER_WEB_PORT` (3000), API `LEDGER_API_PORT` (8081), plus the DB/Mailpit ports above; `LEDGER_PROFILES`
@@ -145,6 +152,13 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   - The journal form's rules live in `features/journal/balance.ts` (pure, unit-tested); the form only renders them.
   - Tests: unit tests next to the code (`*.test.ts(x)`); app-level tests use `src/test/appHarness.tsx` (`mockApi`
     keyed by `"METHOD /path"`, `renderApp(path)`, `storeSession()`).
+- **End-to-end tests (Phase 7).** They run against the Compose app with the `dev` seed and a database shared between
+  runs, where nothing can be deleted. So: name everything a test creates with `uniqueSuffix()` and assert only on those
+  rows (never on business-wide totals, since other runs post too); use only the seed's logins; select by role/label
+  (add an accessible name to the front end rather than a `data-testid` where possible); no fixed waits, and poll
+  Mailpit for email (`support/mailpit.ts`). Report amounts use fixed past dates and balance-sheet accounts, so they
+  don't depend on today, time zones or the fiscal year (Phase 9). A UI text or label change can break these tests:
+  search `e2e/` when renaming one.
 - Conventional commits (`feat:`, `fix:`, `test:`, `docs:`, `chore:`, `refactor:`).
 
 ## Progress
@@ -158,7 +172,7 @@ Docker must be running for the tests (Testcontainers) and for Compose.
 - [x] Phase 5b: authentication and roles
 - [x] Phase 5c: invitations and password reset (mail)
 - [x] Phase 6: front end
-- [ ] Phase 7: CI and end-to-end
+- [x] Phase 7: CI and end-to-end (done when CI is green on `main`)
 - [ ] Phase 8: deploy to AWS
 - [ ] Phase 9: year end (DESIGN.md v1.2: §5.5, §6.5). Planned changes to keep in mind before then: rule R11 (lock
   date) goes inside the R9 numbering trigger function; `currentNetIncome` will mean the current fiscal year only; the

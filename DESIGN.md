@@ -108,7 +108,7 @@ ledger/
 ├── DESIGN.md                 # this file
 ├── README.md
 ├── docker-compose.yml        # postgres + mailpit + backend + frontend
-├── .github/workflows/ci.yml
+├── .github/                  # workflows/ci.yml, dependabot.yml
 ├── backend/
 │   ├── pom.xml
 │   ├── Dockerfile
@@ -888,6 +888,20 @@ Complete in order. Each phase ends with passing tests and a commit.
 - Playwright E2E test (§9).
 - Status badge in the README.
 - **Done when:** CI is green on `main`.
+- *As built:*
+  - One workflow, `.github/workflows/ci.yml`, on every push and pull request; a newer push cancels the older run.
+    Jobs `backend` (`./mvnw -B verify`, uploads the JaCoCo report) and `frontend` (lint, type check, Vitest, build)
+    run in parallel; `e2e` runs after both pass. It builds both images with `docker compose up --build --wait` (`dev`
+    profile, a fixed CI-only JWT secret), runs Playwright, and uploads the report and traces and, on failure, the
+    Compose logs.
+  - `e2e/` is its own npm project. Two specs cover the two §9 flows. Because the Compose database is shared and
+    nothing can be deleted, tests name what they create uniquely and assert only on those rows. "Balances return to
+    prior values" is checked on the test's own accounts (they leave the trial balance), not on business-wide totals,
+    which other runs can change.
+  - The onboarding spec also checks that an activation link can't be used twice.
+  - Dependabot (`.github/dependabot.yml`): weekly, minor and patch updates grouped per ecosystem.
+  - Front-end lint runs only in CI and Docker (see CLAUDE.md); at the start of Phase 7 it reported 12 warnings and
+    no errors.
 
 ### Phase 8 — Deploy to AWS *(needs an AWS account — not yet created)*
 - Before starting: create an AWS account, enable MFA on the root user, create an IAM admin user, and **set a billing budget alert** (for example, $10/month).
