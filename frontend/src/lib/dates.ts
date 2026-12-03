@@ -29,6 +29,46 @@ export function isIsoDate(value: string): boolean {
   return toIsoDate(d) === value
 }
 
+function parts(iso: string): [number, number, number] {
+  const m = ISO_DATE.exec(iso)
+  if (!m) throw new Error(`Not an ISO date: ${iso}`)
+  return [Number(m[1]), Number(m[2]), Number(m[3])]
+}
+
+/** `iso` moved by `days` (negative goes back), in calendar days. */
+export function addDays(iso: string, days: number): string {
+  const [y, m, d] = parts(iso)
+  const date = new Date(Date.UTC(y, m - 1, d + days))
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`
+}
+
+/**
+ * The first day of the fiscal year containing `iso`, for a year ending on the last day of `endMonth` (1–12): the
+ * first of the month after `endMonth`, in the latest year where that day is on or before `iso` (DESIGN.md §5.5).
+ * The back end's `FiscalYear.startOf` is the reference; the two must agree.
+ */
+export function fiscalYearStart(iso: string, endMonth: number): string {
+  const [year, month] = parts(iso)
+  const startMonth = (endMonth % 12) + 1
+  return `${month >= startMonth ? year : year - 1}-${pad(startMonth)}-01`
+}
+
+/** Month names for the fiscal year-end month (index 0 = January). */
+export const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const
+
 const dateFormat = new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' })
 
 /** "2026-11-20" → "Nov 20, 2026". Formats in UTC so the calendar date never shifts with the time zone. */

@@ -27,21 +27,19 @@ export function BusinessLayout() {
   return (
     <BusinessContext value={{ id: business.id, name: business.name, role: business.role, isAdmin: business.role === 'BUSINESS_ADMIN' }}>
       {/*
-        Phone: every tab visible in two rows of a 12-column grid, with short labels. Row 1 is the four everyday
-        pages (3 columns each), row 2 the three reports (4 columns each). Wider screens: one row, full labels.
+        Phone: every tab visible in three rows of a 12-column grid, with short labels. Row 1 is the three everyday
+        pages (4 columns each), row 2 the three reports, row 3 members and settings (6 columns each). Wider screens:
+        one row, full labels, members and settings last.
       */}
       <nav className="mb-4 grid grid-cols-12 gap-1 border-b border-slate-200 pb-2 text-sm sm:-mt-2 sm:mb-6 sm:flex sm:flex-wrap">
-        <Tab to={base} end short="Home" span="col-span-3">
+        <Tab to={base} end short="Home" span="col-span-4">
           Dashboard
         </Tab>
-        <Tab to={`${base}/accounts`} span="col-span-3">
+        <Tab to={`${base}/accounts`} span="col-span-4">
           Accounts
         </Tab>
-        <Tab to={`${base}/journal`} span="col-span-3">
+        <Tab to={`${base}/journal`} span="col-span-4">
           Journal
-        </Tab>
-        <Tab to={`${base}/members`} span="col-span-3 sm:order-last">
-          Members
         </Tab>
         <Tab to={`${base}/reports/trial-balance`} short="Trial bal." span="col-span-4">
           Trial balance
@@ -51,6 +49,12 @@ export function BusinessLayout() {
         </Tab>
         <Tab to={`${base}/reports/income-statement`} short="Income" span="col-span-4">
           Income statement
+        </Tab>
+        <Tab to={`${base}/members`} span="col-span-6">
+          Members
+        </Tab>
+        <Tab to={`${base}/settings`} span="col-span-6">
+          Settings
         </Tab>
       </nav>
       <Outlet />

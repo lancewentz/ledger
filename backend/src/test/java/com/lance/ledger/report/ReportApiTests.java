@@ -124,15 +124,33 @@ class ReportApiTests {
 
 		for (var asOf : List.of(LocalDate.of(2030, 12, 31), LocalDate.of(2031, 3, 31), LocalDate.of(2031, 8, 15),
 				LocalDate.of(2031, 12, 31), LocalDate.of(2032, 12, 31))) {
+			// December year end (the default) and no Retained Earnings account: revenue and expense rows cover the
+			// calendar year of asOf, and earlier years' income is on a computed row with no account (DESIGN.md §5.5).
+			var fyStart = LocalDate.of(asOf.getYear(), 1, 1);
 			var expected = netDebits(postings, null, asOf);
+			var currentYear = netDebits(postings, fyStart, asOf);
+			var earlier = netDebits(postings, null, fyStart.minusDays(1));
+			var priorNetDebit = ids.stream()
+				.filter(id -> typeOf.get(id).closesAtYearEnd())
+				.map(id -> earlier.getOrDefault(id, BigDecimal.ZERO))
+				.reduce(BigDecimal.ZERO, BigDecimal::add);
 
 			var tb = reports.trialBalance(asOf);
 			assertThat(tb.balanced()).as("trial balance as of %s", asOf).isTrue();
 			assertThat(tb.totalDebits()).isEqualTo(tb.totalCredits());
 			var tbRows = new LinkedHashMap<Long, TrialBalanceRow>();
 			tb.accounts().forEach(r -> tbRows.put(r.accountId(), r));
+			if (priorNetDebit.signum() == 0) {
+				assertThat(tbRows).doesNotContainKey(null);
+			}
+			else {
+				var row = tbRows.get(null);
+				assertThat(row.name()).isEqualTo(ReportService.RETAINED_EARNINGS_LINE);
+				assertThat(new BigDecimal(row.debit()).subtract(new BigDecimal(row.credit())))
+					.as("retained earnings as of %s", asOf).isEqualByComparingTo(priorNetDebit);
+			}
 			for (var id : ids) {
-				var net = expected.getOrDefault(id, BigDecimal.ZERO);
+				var net = (typeOf.get(id).closesAtYearEnd() ? currentYear : expected).getOrDefault(id, BigDecimal.ZERO);
 				if (net.signum() == 0) {
 					assertThat(tbRows).as("zero-balance account %s as of %s", id, asOf).doesNotContainKey(id);
 				}
@@ -145,6 +163,13 @@ class ReportApiTests {
 
 			var bs = reports.balanceSheet(asOf);
 			assertThat(bs.balanced()).as("balance sheet as of %s", asOf).isTrue();
+			assertThat(new BigDecimal(bs.retainedEarnings())).isEqualByComparingTo(priorNetDebit.negate());
+			var currentIncome = ids.stream()
+				.filter(id -> typeOf.get(id).closesAtYearEnd())
+				.map(id -> currentYear.getOrDefault(id, BigDecimal.ZERO).negate())
+				.reduce(BigDecimal.ZERO, BigDecimal::add);
+			assertThat(new BigDecimal(bs.currentNetIncome())).as("current year net income as of %s", asOf)
+				.isEqualByComparingTo(currentIncome);
 			assertThat(new BigDecimal(bs.assets().total()))
 				.isEqualByComparingTo(new BigDecimal(bs.totalLiabilitiesAndEquity()));
 			var bsAmounts = amounts(bs.assets(), bs.liabilities(), bs.equity());

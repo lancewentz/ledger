@@ -52,12 +52,17 @@ export function TrialBalancePage() {
                 </tr>
               )}
               {report.data.accounts.map((row) => (
-                <tr key={row.accountId}>
+                <tr key={row.accountId ?? row.name}>
                   <td className={`${td} font-mono text-xs`}>{row.code}</td>
                   <td className={td}>
-                    <Link to={`/b/${business.id}/accounts/${row.accountId}`} className="hover:underline">
-                      {row.name}
-                    </Link>
+                    {row.accountId !== null ? (
+                      <Link to={`/b/${business.id}/accounts/${row.accountId}`} className="hover:underline">
+                        {row.name}
+                      </Link>
+                    ) : (
+                      // Computed: earlier fiscal years' income, when the business has no Retained Earnings account.
+                      <span className="italic">{row.name}</span>
+                    )}
                   </td>
                   <td className={tdRight}>
                     <Amount value={row.debit} blankZero />
@@ -84,7 +89,11 @@ export function TrialBalancePage() {
           </Table>
         </Card>
       )}
-      {r && <GeneratedAt at={r.generatedAt} />}
+      {r && (
+        <GeneratedAt at={r.generatedAt}>
+          . Revenue and expenses cover the current fiscal year; earlier years' income is in retained earnings.
+        </GeneratedAt>
+      )}
     </div>
   )
 }

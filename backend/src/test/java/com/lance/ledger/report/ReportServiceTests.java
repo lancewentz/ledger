@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -16,25 +18,33 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.lance.ledger.account.Account;
 import com.lance.ledger.account.AccountRepository;
 import com.lance.ledger.account.AccountType;
+import com.lance.ledger.business.SettingsService;
+import com.lance.ledger.business.YearEndSettings;
 import com.lance.ledger.common.BadRequestException;
 import com.lance.ledger.common.NotFoundException;
 import com.lance.ledger.report.ReportRepository.AccountTotals;
 import com.lance.ledger.report.ReportRepository.LedgerRow;
+import com.lance.ledger.report.ReportRepository.YearSplitTotals;
 
 /** Unit tests for report calculations (DESIGN.md §9) with the SQL layer mocked. */
 class ReportServiceTests {
 
 	private static final LocalDate TODAY = LocalDate.of(2026, 11, 23);
+	/** Start of the December fiscal year containing TODAY. */
+	private static final LocalDate FY_START = LocalDate.of(2026, 1, 1);
 	private static final long BUSINESS = 3L;
+	private static final YearEndSettings DECEMBER = new YearEndSettings(12, null, null);
 
 	ReportRepository reports = mock(ReportRepository.class);
 	AccountRepository accounts = mock(AccountRepository.class);
-	ReportService service = new ReportService(reports, accounts, () -> BUSINESS,
+	SettingsService settings = mock(SettingsService.class);
+	ReportService service = new ReportService(reports, accounts, () -> BUSINESS, settings,
 			Clock.fixed(TODAY.atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC));
 
 	/**
@@ -52,11 +62,17 @@ class ReportServiceTests {
 			totals(7, "5000", AccountType.EXPENSE, "1500.00", "0.00"),
 			totals(8, "5200", AccountType.EXPENSE, "40.00", "40.00"));
 
+	@BeforeEach
+	void emptyBooks() {
+		when(settings.yearEnd(BUSINESS)).thenReturn(DECEMBER);
+		when(reports.totalsSplitAt(any(), any())).thenReturn(new YearSplitTotals(List.of(), new BigDecimal("0.00")));
+	}
+
 	// --- trial balance -----------------------------------------------------------------------------------------------
 
 	@Test
 	void trialBalancePutsNetBalanceInOneColumnBySignAndSkipsZeros() {
-		when(reports.totalsByAccount(null, TODAY)).thenReturn(BOOKS);
+		split(FY_START, TODAY, BOOKS, "0.00");
 
 		var tb = service.trialBalance(null);
 
@@ -76,8 +92,7 @@ class ReportServiceTests {
 
 	@Test
 	void trialBalanceReportsABugAsUnbalanced() {
-		when(reports.totalsByAccount(null, TODAY))
-			.thenReturn(List.of(totals(1, "1000", AccountType.ASSET, "10.00", "0.00")));
+		split(FY_START, TODAY, List.of(totals(1, "1000", AccountType.ASSET, "10.00", "0.00")), "0.00");
 		assertThat(service.trialBalance(TODAY).balanced()).isFalse();
 	}
 
@@ -94,7 +109,7 @@ class ReportServiceTests {
 	@Test
 	void balanceSheetIncludesCurrentNetIncomeInEquityAndBalances() {
 		var asOf = LocalDate.of(2026, 10, 31);
-		when(reports.totalsByAccount(null, asOf)).thenReturn(BOOKS);
+		split(FY_START, asOf, BOOKS, "0.00");
 
 		var bs = service.balanceSheet(asOf);
 
@@ -104,6 +119,7 @@ class ReportServiceTests {
 		assertThat(bs.assets().total()).isEqualTo("53500.00");
 		assertThat(bs.liabilities().total()).isEqualTo("2000.00");
 		assertThat(bs.currentNetIncome()).isEqualTo("1500.00");
+		assertThat(bs.retainedEarnings()).isEqualTo("0.00");
 		var netIncomeLine = bs.equity().lines().getLast();
 		assertThat(netIncomeLine.accountId()).isNull();
 		assertThat(netIncomeLine.name()).isEqualTo(ReportService.NET_INCOME_LINE);
@@ -115,9 +131,9 @@ class ReportServiceTests {
 
 	@Test
 	void balanceSheetShowsANetLossAsNegativeNetIncome() {
-		when(reports.totalsByAccount(null, TODAY)).thenReturn(List.of(
+		split(FY_START, TODAY, List.of(
 				totals(1, "1000", AccountType.ASSET, "0.00", "300.00"),
-				totals(7, "5000", AccountType.EXPENSE, "300.00", "0.00")));
+				totals(7, "5000", AccountType.EXPENSE, "300.00", "0.00")), "0.00");
 
 		var bs = service.balanceSheet(null);
 
@@ -128,9 +144,130 @@ class ReportServiceTests {
 
 	@Test
 	void balanceSheetReportsABugAsUnbalanced() {
-		when(reports.totalsByAccount(null, TODAY))
-			.thenReturn(List.of(totals(1, "1000", AccountType.ASSET, "10.00", "0.00")));
+		split(FY_START, TODAY, List.of(totals(1, "1000", AccountType.ASSET, "10.00", "0.00")), "0.00");
 		assertThat(service.balanceSheet(null).balanced()).isFalse();
+	}
+
+	// --- year end (DESIGN.md §5.5) ----------------------------------------------------------------------------------
+
+	/**
+	 * Owner put in 4,000 and the business made 1,000 in earlier fiscal years (in cash); this year revenue 2,500 and
+	 * expense 1,500. All time: cash 6,000 = capital 4,000 + income 2,000. The split query has already taken the earlier
+	 * years' revenue and expense out of their rows.
+	 */
+	private static final List<AccountTotals> TWO_YEARS = List.of(
+			totals(1, "1000", AccountType.ASSET, "6000.00", "0.00"),
+			totals(5, "3000", AccountType.EQUITY, "0.00", "4000.00"),
+			totals(6, "4000", AccountType.REVENUE, "0.00", "2500.00"),
+			totals(7, "5000", AccountType.EXPENSE, "1500.00", "0.00"));
+
+	@Test
+	void reportsSplitAtTheStartOfTheFiscalYearContainingAsOf() {
+		when(settings.yearEnd(BUSINESS)).thenReturn(new YearEndSettings(6, null, null));
+		var asOf = LocalDate.of(2027, 3, 15);
+
+		service.trialBalance(asOf);
+		service.balanceSheet(asOf);
+
+		verify(reports, times(2)).totalsSplitAt(LocalDate.of(2026, 7, 1), asOf);
+	}
+
+	@Test
+	void withoutARetainedEarningsAccountPriorYearsIncomeIsAComputedRowAfterTheBalanceSheetAccounts() {
+		split(FY_START, TODAY, TWO_YEARS, "1000.00");
+
+		var tb = service.trialBalance(null);
+
+		assertThat(tb.accounts()).extracting(TrialBalanceRow::accountId, TrialBalanceRow::code, TrialBalanceRow::name,
+				TrialBalanceRow::debit, TrialBalanceRow::credit)
+			.containsExactly(tuple(1L, "1000", "Account 1000", "6000.00", "0.00"),
+					tuple(5L, "3000", "Account 3000", "0.00", "4000.00"),
+					tuple(null, null, ReportService.RETAINED_EARNINGS_LINE, "0.00", "1000.00"),
+					tuple(6L, "4000", "Account 4000", "0.00", "2500.00"),
+					tuple(7L, "5000", "Account 5000", "1500.00", "0.00"));
+		assertThat(tb.totalDebits()).isEqualTo("7500.00");
+		assertThat(tb.balanced()).isTrue();
+
+		var bs = service.balanceSheet(null);
+
+		assertThat(bs.equity().lines()).extracting(ReportLine::accountId, ReportLine::name, ReportLine::amount)
+			.containsExactly(tuple(5L, "Account 3000", "4000.00"),
+					tuple(null, ReportService.RETAINED_EARNINGS_LINE, "1000.00"),
+					tuple(null, ReportService.NET_INCOME_LINE, "1000.00"));
+		assertThat(bs.retainedEarnings()).isEqualTo("1000.00");
+		assertThat(bs.currentNetIncome()).isEqualTo("1000.00");
+		assertThat(bs.equity().total()).isEqualTo("6000.00");
+		assertThat(bs.balanced()).isTrue();
+	}
+
+	@Test
+	void aRetainedEarningsAccountWithoutPostingsShowsPriorYearsIncomeInCodeOrder() {
+		when(settings.yearEnd(BUSINESS)).thenReturn(new YearEndSettings(12, 9L, null));
+		var re = account(9, "3900", AccountType.EQUITY);
+		when(accounts.findByIdAndBusinessId(9L, BUSINESS)).thenReturn(Optional.of(re));
+		split(FY_START, TODAY, TWO_YEARS, "1000.00");
+
+		var tb = service.trialBalance(null);
+
+		assertThat(tb.accounts()).extracting(TrialBalanceRow::code, TrialBalanceRow::credit)
+			.containsExactly(tuple("1000", "0.00"), tuple("3000", "4000.00"), tuple("3900", "1000.00"),
+					tuple("4000", "2500.00"), tuple("5000", "0.00"));
+		assertThat(tb.balanced()).isTrue();
+
+		var bs = service.balanceSheet(null);
+
+		assertThat(bs.equity().lines()).extracting(ReportLine::accountId, ReportLine::amount)
+			.containsExactly(tuple(5L, "4000.00"), tuple(9L, "1000.00"), tuple(null, "1000.00"));
+		assertThat(bs.retainedEarnings()).isEqualTo("1000.00");
+		assertThat(bs.balanced()).isTrue();
+	}
+
+	@Test
+	void priorYearsIncomeIsAddedToDirectPostingsOnTheRetainedEarningsAccount() {
+		when(settings.yearEnd(BUSINESS)).thenReturn(new YearEndSettings(12, 9L, null));
+		// An opening balance of 500 posted straight to Retained Earnings (against cash).
+		split(FY_START, TODAY, List.of(
+				totals(1, "1000", AccountType.ASSET, "6500.00", "0.00"),
+				totals(5, "3000", AccountType.EQUITY, "0.00", "4000.00"),
+				totals(9, "3900", AccountType.EQUITY, "0.00", "500.00"),
+				totals(6, "4000", AccountType.REVENUE, "0.00", "2500.00"),
+				totals(7, "5000", AccountType.EXPENSE, "1500.00", "0.00")), "1000.00");
+
+		var tb = service.trialBalance(null);
+		var bs = service.balanceSheet(null);
+
+		assertThat(tb.accounts()).filteredOn(r -> "3900".equals(r.code())).singleElement()
+			.extracting(TrialBalanceRow::credit).isEqualTo("1500.00");
+		assertThat(tb.balanced()).isTrue();
+		assertThat(bs.retainedEarnings()).isEqualTo("1500.00");
+		assertThat(bs.equity().total()).isEqualTo("6500.00");
+		assertThat(bs.balanced()).isTrue();
+		verify(accounts, never()).findByIdAndBusinessId(9L, BUSINESS);
+	}
+
+	@Test
+	void aPriorYearsLossIsADebitInRetainedEarnings() {
+		split(FY_START, TODAY, List.of(
+				totals(1, "1000", AccountType.ASSET, "3200.00", "0.00"),
+				totals(5, "3000", AccountType.EQUITY, "0.00", "4000.00")), "-800.00");
+
+		var tb = service.trialBalance(null);
+		var bs = service.balanceSheet(null);
+
+		assertThat(tb.accounts()).filteredOn(r -> r.accountId() == null).singleElement()
+			.extracting(TrialBalanceRow::debit, TrialBalanceRow::credit).containsExactly("800.00", "0.00");
+		assertThat(tb.balanced()).isTrue();
+		assertThat(bs.retainedEarnings()).isEqualTo("-800.00");
+		assertThat(bs.currentNetIncome()).isEqualTo("0.00");
+		assertThat(bs.balanced()).isTrue();
+	}
+
+	@Test
+	void noPriorYearsIncomeAndNoAccountMeansNoRetainedEarningsLine() {
+		split(FY_START, TODAY, TWO_YEARS.subList(0, 2), "0.00");
+
+		assertThat(service.balanceSheet(null).equity().lines()).extracting(ReportLine::name)
+			.containsExactly("Account 3000", ReportService.NET_INCOME_LINE);
 	}
 
 	// --- income statement --------------------------------------------------------------------------------------------
@@ -208,6 +345,10 @@ class ReportServiceTests {
 	}
 
 	// --- helpers -----------------------------------------------------------------------------------------------------
+
+	private void split(LocalDate fyStart, LocalDate asOf, List<AccountTotals> totals, String priorYearsIncome) {
+		when(reports.totalsSplitAt(fyStart, asOf)).thenReturn(new YearSplitTotals(totals, new BigDecimal(priorYearsIncome)));
+	}
 
 	private static AccountTotals totals(long id, String code, AccountType type, String debits, String credits) {
 		return new AccountTotals(id, code, "Account " + code, type, new BigDecimal(debits), new BigDecimal(credits));

@@ -62,7 +62,12 @@ export function BalanceSheetPage() {
           </Card>
         </div>
       )}
-      {r && <GeneratedAt at={r.generatedAt}>. Equity includes current net income (revenue minus expenses to date).</GeneratedAt>}
+      {r && (
+        <GeneratedAt at={r.generatedAt}>
+          . Retained earnings include the income of earlier fiscal years; current year net income is this fiscal year's
+          revenue minus expenses to date. Set the fiscal year and Retained Earnings account in Settings.
+        </GeneratedAt>
+      )}
     </div>
   )
 }

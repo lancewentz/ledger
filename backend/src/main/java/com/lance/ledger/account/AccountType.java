@@ -26,6 +26,14 @@ public enum AccountType {
 	}
 
 	/**
+	 * Revenue and expense: income-statement accounts, whose balances move into retained earnings at the end of each
+	 * fiscal year (computed, DESIGN.md §5.5).
+	 */
+	public boolean closesAtYearEnd() {
+		return this == REVENUE || this == EXPENSE;
+	}
+
+	/**
 	 * The balance in this type's normal direction: debits − credits for debit-normal accounts, credits − debits for
 	 * credit-normal ones. Positive means the account sits on its normal side.
 	 */

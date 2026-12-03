@@ -21,7 +21,7 @@ writing code.** Work one phase (§10) at a time and stop at the end of each phas
 | Lint the front end here | `npm run lint` is blocked locally (see Stack). Same check in Linux: `docker run --rm -v "${PWD}/frontend:/src:ro" node:24-alpine sh -c "mkdir /w && cd /src && tar cf - --exclude=node_modules --exclude=dist . \| tar xf - -C /w && cd /w && npx -y oxlint@<version in package-lock>"` |
 | CI | `.github/workflows/ci.yml` on every push and PR: jobs `backend` (`./mvnw -B verify`), `frontend` (lint, typecheck, test, build), then `e2e` (Compose + Playwright). Check a run with `gh run list` / `gh run view --log-failed` |
 | **Full test/check** (used by `;c`) | `cd backend; ./mvnw -B verify && cd ../frontend && npm run typecheck && npm test` |
-| Coverage report | Produced by `verify` at `backend/target/site/jacoco/index.html`. `verify` fails below 80% line coverage in `journal` or `report` (DESIGN.md §9) |
+| Coverage report | Produced by `verify` at `backend/target/site/jacoco/index.html`. `verify` fails below 80% line coverage in `journal`, `report`, `business` or `auth` (DESIGN.md §9) |
 
 Docker must be running for the tests (Testcontainers) and for Compose.
 
@@ -38,7 +38,9 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   (`@tailwindcss/vite`), TanStack Query 5, React Router 8 (`createBrowserRouter`, components only, no loaders), React
   Hook Form 7 + Zod 4 (`@hookform/resolvers`), decimal.js; Vitest 5 + Testing Library + jsdom. Lint is oxlint (from
   the Vite template). On this Windows ARM64 machine, Windows Application Control blocks oxlint's native binary, so
-  `npm run lint` fails locally; it runs in Linux (Docker/CI). Warnings don't fail it; errors do.
+  `npm run lint` fails locally; it runs in Linux (Docker/CI). It runs `oxlint --deny-warnings`, so a warning fails
+  CI too. `react/only-export-components` is off in `.oxlintrc.json`: it only affects hot reload in `npm run dev`, and
+  files like `ui.tsx` deliberately export helpers next to components.
 - End-to-end (`e2e/`, Phase 7): Playwright (`@playwright/test`, Chromium only) with its own `package.json` and lock
   file, TypeScript checked with `npm run typecheck` (imports use `.ts` extensions). CI uses Node 24 (as in
   `frontend/Dockerfile`). Dependabot (`.github/dependabot.yml`) opens weekly grouped updates for Actions, Maven, npm
@@ -60,15 +62,20 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   the first system admin at startup when none exists.
 - Hibernate `ddl-auto: validate`: the schema comes only from Flyway migrations in
   `backend/src/main/resources/db/migration`. Never edit a committed migration.
-- Seed data lives in `db/seed` (V5) and loads only under the `dev` profile (`application-dev.yml` adds that Flyway
-  location). New schema migrations go in `db/migration` starting at V6; never reuse V5. A dev seed that depends on
-  schema migration `V<n>` is named `V<n>_1__...` in `db/seed` (DESIGN.md §6.3).
+- Seed data lives in `db/seed` (V5, V6_1, V7_1, V9_1) and loads only under the `dev` profile (`application-dev.yml`
+  adds that Flyway location). The next schema migration is V10; never reuse V5. A dev seed that depends on schema
+  migration `V<n>` is named `V<n>_1__...` in `db/seed` (DESIGN.md §6.3). The seed sets a lock date on Second Company
+  only; never lock Demo Company in the seed, because the end-to-end tests post there with past dates.
 - DB triggers (V4) raise these SQLSTATEs, for mapping in the service/error layer: unbalanced or < 2 lines → `23514`
   (constraint `journal_entry_balanced` / `journal_entry_min_lines`, checked at **commit**); UPDATE of journal
   rows → `23000`. R2/R3 CHECKs → `23514`; R7 and R10 (cross-business reference) → `23503`; R8 duplicate reversal →
   `23505`; row-level-security violation or any DELETE by the app → `42501`. V7 access rules raise `23514` with
   constraint `business_has_admin` (A4, deferred), `system_has_admin` (A5, deferred) or
-  `system_admin_has_no_membership` (A6); `GlobalExceptionHandler` maps those to 409.
+  `system_admin_has_no_membership` (A6); `GlobalExceptionHandler` maps those to 409. V9 raises `23514` with
+  `journal_entry_period_open` (R11) and `retained_earnings_is_equity`, mapped to 422 `period-locked` and
+  `retained-earnings-not-equity`. The handler reads the constraint name from `PSQLException`'s server error (Hibernate
+  reports `constraint [null]` for names raised by triggers), so a new trigger constraint needs `USING CONSTRAINT = ...`
+  and an entry in the handler.
 - **Businesses (V6, DESIGN.md §5.4, §6.4).** Accounting endpoints live under `/api/v1/businesses/{businessId}/...`.
   `business.BusinessAccessInterceptor` checks the business (404 if missing or not a member, 403 `business-suspended`)
   and puts it in `BusinessContext`; services inject `business.CurrentBusiness` and pass its id to every repository
@@ -79,6 +86,19 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   `BusinessScopedTransactionManager` sets at the start of each transaction from `BusinessContext`. So accounting SQL
   only sees data **inside a Spring transaction with a business in scope**; outside one it sees nothing (fail closed).
   Flyway runs as the owner on its own connection (`IsolationDataConfig`). `business`/`app_user` have no RLS.
+- **Year end (Phase 9, V9, DESIGN.md §5.5).**
+  - Settings on `business`: `fiscal_year_end_month`, `retained_earnings_account_id`, `locked_through` (+ changed at/by),
+    served by `business.SettingsService` / `GET|PUT .../settings` (PUT is business admin only).
+  - `SettingsService.yearEnd(id)` is what the journal and reports read. `common.FiscalYear` does the date math; the
+    front end mirrors it in `lib/dates.ts` `fiscalYearStart`, so keep the two in step.
+  - The close is computed, never posted: `ReportRepository.totalsSplitAt` gives revenue/expense since the fiscal year
+    start plus prior years' income in one query, and `ReportService` folds that into the Retained Earnings row (or a
+    computed "Retained earnings" row). `currentNetIncome` is the current fiscal year only. The income statement is
+    unchanged (explicit range).
+  - R11 (no entry dated on or before `locked_through`) is checked in `JournalService` for posts and reversals, and
+    again inside the R9 numbering trigger function, which holds the business row lock. Keep it there; a separate
+    trigger could fire before the lock.
+  - The `Business` entity is `@DynamicUpdate`: write only the columns you change.
 - **Entry numbers (R9)** come from `business.next_entry_number` via a `BEFORE INSERT` trigger: per business, from 1,
   no gaps; any supplied value is ignored. `journal_line.business_id` must equal its entry's (composite FKs, R10).
 - **Auth (Phase 5b).** Spring Security resource server with HS256 JWTs (`auth.SecurityConfig`, `TokenService`).
@@ -150,6 +170,9 @@ Docker must be running for the tests (Testcontainers) and for Compose.
     checked with `/auth/me` on load. Any 401 with the current token signs out. A `business-suspended` error anywhere
     re-reads `/auth/me` (`queryClient.ts` → `api/events.ts`) so the suspended page shows.
   - The journal form's rules live in `features/journal/balance.ts` (pure, unit-tested); the form only renders them.
+    That includes the lock-date rule `lockedDateProblem`, also used by the reverse dialog.
+  - Year-end settings come from `features/settings/useSettings(businessId)` (key `businessKey(id, 'settings')`). The
+    income statement treats a missing `from` as the fiscal year to date and an empty `from` as all time.
   - Tests: unit tests next to the code (`*.test.ts(x)`); app-level tests use `src/test/appHarness.tsx` (`mockApi`
     keyed by `"METHOD /path"`, `renderApp(path)`, `storeSession()`).
 - **End-to-end tests (Phase 7).** They run against the Compose app with the `dev` seed and a database shared between
@@ -173,7 +196,6 @@ Docker must be running for the tests (Testcontainers) and for Compose.
 - [x] Phase 5c: invitations and password reset (mail)
 - [x] Phase 6: front end
 - [x] Phase 7: CI and end-to-end (done when CI is green on `main`)
-- [ ] Phase 8: deploy to AWS
-- [ ] Phase 9: year end (DESIGN.md v1.2: §5.5, §6.5). Planned changes to keep in mind before then: rule R11 (lock
-  date) goes inside the R9 numbering trigger function; `currentNetIncome` will mean the current fiscal year only; the
-  next migration after Phase 7/8's is the year-end one (`V9` if those add none).
+- [x] Phase 9: year end (DESIGN.md v1.2: §5.5, §6.5), built before Phase 8
+- [ ] Phase 8: deploy to AWS (on hold: whether and where to host is undecided; a proposal for one EC2 instance with
+  Docker Compose, Terraform and SES exists but nothing is built)

@@ -25,7 +25,8 @@ public class ReportController {
 
 	@GetMapping("/trial-balance")
 	@Operation(summary = "Trial balance",
-			description = "Every account with a non-zero balance as of the date, in the debit or credit column.")
+			description = "Every account with a non-zero balance as of the date, in the debit or credit column. Revenue and "
+					+ "expense cover the current fiscal year; earlier years' income is in retained earnings.")
 	public TrialBalance trialBalance(
 			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOf) {
 		return service.trialBalance(asOf);
@@ -33,7 +34,8 @@ public class ReportController {
 
 	@GetMapping("/balance-sheet")
 	@Operation(summary = "Balance sheet",
-			description = "Assets = Liabilities + Equity as of the date. Equity includes current net income.")
+			description = "Assets = Liabilities + Equity as of the date. Equity shows retained earnings (including earlier "
+					+ "fiscal years' income) and the current fiscal year's net income.")
 	public BalanceSheet balanceSheet(
 			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOf) {
 		return service.balanceSheet(asOf);

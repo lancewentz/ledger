@@ -22,7 +22,7 @@ import com.lance.ledger.TestcontainersConfiguration;
 import com.lance.ledger.business.TestBusinesses;
 
 /**
- * The dev profile adds the V5, V6_1 and V7_1 seeds (DESIGN.md §6.3), and that seed obeys the posting and access rules. Queries run as
+ * The dev profile adds the V5, V6_1, V7_1 and V9_1 seeds (DESIGN.md §6.3, §6.5), and that seed obeys the posting and access rules. Queries run as
  * the database owner, so row-level security doesn't hide the rows being checked.
  */
 @Import(TestcontainersConfiguration.class)
@@ -53,7 +53,7 @@ class DevSeedDataTests {
 	@Test
 	void devProfileAppliesSeedMigrations() {
 		assertThat(Arrays.stream(flyway.info().applied()).map(MigrationInfo::getVersion).map(Object::toString))
-			.containsExactly("1", "2", "3", "4", "5", "6", "6.1", "7", "7.1", "8");
+			.containsExactly("1", "2", "3", "4", "5", "6", "6.1", "7", "7.1", "8", "9", "9.1");
 	}
 
 	@Test
@@ -92,8 +92,9 @@ class DevSeedDataTests {
 				SELECT sum(l.debit) - sum(l.credit) FROM journal_line l JOIN account a ON a.id = l.account_id
 				 WHERE a.business_id = ? AND a.code = '1000'""", BigDecimal.class, second);
 
-		assertThat(numbers).containsExactly(1L, 2L, 3L);
-		assertThat(cash).isEqualByComparingTo("11900.00");
+		assertThat(numbers).containsExactly(1L, 2L, 3L, 4L);
+		// 10000 + 2500 - 600 + 1800 (V9_1, last fiscal year)
+		assertThat(cash).isEqualByComparingTo("13700.00");
 	}
 
 	@Test
@@ -102,8 +103,9 @@ class DevSeedDataTests {
 
 		assertThat(owner.queryForObject("SELECT count(*) FROM account WHERE business_id = ?", Long.class, demo))
 			.isEqualTo(14);
-		assertThat(owner.queryForObject("SELECT count(*) FROM journal_entry WHERE business_id = ?", Long.class, demo))
-			.isEqualTo(13);
+		assertThat(owner.queryForObject(
+				"SELECT count(*) FROM journal_entry WHERE business_id = ? AND entry_date >= DATE '2026-01-01'",
+				Long.class, demo)).isEqualTo(13);
 	}
 
 	@Test
@@ -115,9 +117,9 @@ class DevSeedDataTests {
 		Long next = owner.queryForObject("SELECT next_entry_number FROM business WHERE name = 'Demo Company'",
 				Long.class);
 
-		assertThat(numbers).hasSize(13).first().isEqualTo(1L);
-		assertThat(numbers).last().isEqualTo(13L);
-		assertThat(next).isEqualTo(14L);
+		assertThat(numbers).hasSize(15).first().isEqualTo(1L);
+		assertThat(numbers).last().isEqualTo(15L);
+		assertThat(next).isEqualTo(16L);
 	}
 
 	@Test
@@ -141,7 +143,7 @@ class DevSeedDataTests {
 		Integer reversals = owner.queryForObject(
 				"SELECT count(*) FROM journal_entry WHERE reverses_entry_id IS NOT NULL", Integer.class);
 
-		assertThat(entries).isEqualTo(13);
+		assertThat(entries).isEqualTo(15);
 		assertThat(unbalanced).isZero();
 		assertThat(reversals).isEqualTo(1);
 	}
@@ -154,8 +156,42 @@ class DevSeedDataTests {
 				 WHERE a.code = '1000' AND a.business_id = (SELECT id FROM business WHERE name = 'Demo Company')""",
 				BigDecimal.class);
 
-		// 50000 + 20000 - 4000 - 1500 + 3450.75 + 4000 - 5200 - 3000 - 287.40 + 287.40 - 287.40 - 2000
-		assertThat(cash).isEqualByComparingTo("61463.35");
+		// 50000 + 20000 - 4000 - 1500 + 3450.75 + 4000 - 5200 - 3000 - 287.40 + 287.40 - 287.40 - 2000, plus V9_1's
+		// 8000 - 1500 in FY2025
+		assertThat(cash).isEqualByComparingTo("67963.35");
+	}
+
+	@Test
+	void seedsYearEndSettings() {
+		var settings = owner.queryForList("""
+				SELECT b.name || ' ' || b.fiscal_year_end_month || ' ' || a.code || ' '
+				       || COALESCE(b.locked_through::text, '-') || ' ' || COALESCE(u.email, '-')
+				  FROM business b
+				  JOIN account a ON a.id = b.retained_earnings_account_id
+				  LEFT JOIN app_user u ON u.id = b.locked_through_changed_by
+				 WHERE b.name IN ('Demo Company', 'Second Company') ORDER BY b.name""", String.class);
+
+		assertThat(settings).containsExactly("Demo Company 12 3900 - -",
+				"Second Company 6 3900 2026-06-30 second@ledger.local");
+	}
+
+	@Test
+	void seedsPriorFiscalYearIncome() {
+		// Revenue minus expense before each business's current fiscal year: FY2026 from 2026-01-01, and FY2027 from
+		// 2026-07-01 for Second Company's June year end.
+		assertThat(priorIncome("Demo Company", "2026-01-01")).isEqualByComparingTo("6500.00");
+		assertThat(priorIncome("Second Company", "2026-07-01")).isEqualByComparingTo("1800.00");
+	}
+
+	private BigDecimal priorIncome(String business, String fiscalYearStart) {
+		return owner.queryForObject("""
+				SELECT sum(l.credit) - sum(l.debit)
+				  FROM journal_line l
+				  JOIN journal_entry e ON e.id = l.entry_id
+				  JOIN account a ON a.id = l.account_id
+				 WHERE a.type IN ('REVENUE', 'EXPENSE') AND e.entry_date < ?::date
+				   AND a.business_id = (SELECT id FROM business WHERE name = ?)""", BigDecimal.class, fiscalYearStart,
+				business);
 	}
 
 }

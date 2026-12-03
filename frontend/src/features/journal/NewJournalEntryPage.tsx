@@ -8,6 +8,7 @@ import { ButtonLink, Loading, PageHeader } from '../../components/ui'
 import { today } from '../../lib/dates'
 import { useBusiness } from '../business/useBusiness'
 import { businessKey } from '../business/queryKeys'
+import { useSettings } from '../settings/useSettings'
 import { JournalEntryForm } from './JournalEntryForm'
 
 export function NewJournalEntryPage() {
@@ -18,6 +19,8 @@ export function NewJournalEntryPage() {
     queryKey: businessKey(business.id, 'accounts', 'active'),
     queryFn: () => accountsApi.listAll(business.id, { active: true }),
   })
+  // The lock date (R11) only improves the form's feedback; the server enforces it either way.
+  const settings = useSettings(business.id)
   const post = useMutation({
     mutationFn: (request: JournalEntryRequest) => journalApi.post(business.id, request),
     onSuccess: async (entry) => {
@@ -46,6 +49,7 @@ export function NewJournalEntryPage() {
         <JournalEntryForm
           accounts={accounts.data}
           defaultDate={today()}
+          lockedThrough={settings.data?.lockedThrough}
           onSubmit={(request) => post.mutate(request)}
           submitting={post.isPending}
           error={post.error}

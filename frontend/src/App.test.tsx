@@ -42,7 +42,8 @@ describe('signing in', () => {
     expect(getToken()).toBe('token-1')
     // Every business call carried the token.
     const businessCall = fetchMock.mock.calls.find(([url]) => String(url).includes('/businesses/7/'))
-    expect((businessCall?.[1]?.headers as Record<string, string>).Authorization).toBe('Bearer token-1')
+    expect(businessCall).toBeDefined()
+    expect((businessCall![1]?.headers as Record<string, string> | undefined)?.Authorization).toBe('Bearer token-1')
   })
 
   it('restores the tab session on reload by checking /auth/me', async () => {

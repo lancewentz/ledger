@@ -40,7 +40,9 @@ export function AccountsPage() {
     queryKey: businessKey(business.id, 'accounts', 'all'),
     queryFn: () => accountsApi.listAll(business.id),
   })
-  // Current balances come from today's trial balance (one request instead of one per account).
+  // Current balances come from today's trial balance (one request instead of one per account), so they follow the
+  // computed year end: revenue and expense show the current fiscal year, and the Retained Earnings account includes
+  // earlier years' income (DESIGN.md §5.5).
   const trialBalance = useQuery({
     queryKey: businessKey(business.id, 'reports', 'trial-balance', 'today'),
     queryFn: () => reportsApi.trialBalance(business.id),
@@ -48,6 +50,7 @@ export function AccountsPage() {
   const balances = useMemo(() => {
     const map = new Map<number, string>()
     for (const row of trialBalance.data?.accounts ?? []) {
+      if (row.accountId === null) continue // the computed "Retained earnings" row
       const net = new Decimal(row.debit).minus(row.credit)
       map.set(row.accountId, (DEBIT_NORMAL.has(row.type) ? net : net.negated()).toFixed(2))
     }
@@ -78,6 +81,7 @@ export function AccountsPage() {
     <div>
       <PageHeader
         title="Chart of accounts"
+        subtitle="Balances as of today. Revenue and expenses show the current fiscal year."
         actions={
           <Button variant="primary" onClick={() => setDialog({ open: true })}>
             New account

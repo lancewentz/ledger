@@ -13,35 +13,45 @@ import org.springframework.transaction.annotation.Transactional;
 import com.lance.ledger.account.AccountRepository;
 import com.lance.ledger.account.AccountType;
 import com.lance.ledger.business.CurrentBusiness;
+import com.lance.ledger.business.SettingsService;
+import com.lance.ledger.business.YearEndSettings;
 import com.lance.ledger.common.BadRequestException;
 import com.lance.ledger.common.Money;
 import com.lance.ledger.common.NotFoundException;
 import com.lance.ledger.report.ReportRepository.AccountTotals;
+import com.lance.ledger.report.ReportRepository.YearSplitTotals;
 
 /**
  * Account ledger and financial reports of the current business (DESIGN.md §7.2, §7.4), computed from posted lines on
- * each request. Each report
- * reads in one read-only transaction, so its numbers come from a single consistent snapshot. Accounts with a zero
- * balance (or, on the income statement, no net activity) are left out.
+ * each request. Each report's totals come from a single query, so they are one consistent snapshot. Accounts with a
+ * zero balance (or, on the income statement, no net activity) are left out.
+ * <p>
+ * Year end is computed, never posted (§5.5): the trial balance and balance sheet split the books at the start of the
+ * fiscal year containing {@code asOf}. Revenue and expense show the current fiscal year only; prior years' income is
+ * added to the Retained Earnings account, or shown on a computed "Retained earnings" line when the business has none.
  */
 @Service
 @Transactional(readOnly = true)
 public class ReportService {
 
-	static final String NET_INCOME_LINE = "Current net income";
+	static final String NET_INCOME_LINE = "Current year net income";
+
+	static final String RETAINED_EARNINGS_LINE = "Retained earnings";
 
 	private static final BigDecimal ZERO = new BigDecimal("0.00");
 
 	private final ReportRepository reports;
 	private final AccountRepository accounts;
 	private final CurrentBusiness currentBusiness;
+	private final SettingsService settings;
 	private final Clock clock;
 
 	public ReportService(ReportRepository reports, AccountRepository accounts, CurrentBusiness currentBusiness,
-			Clock clock) {
+			SettingsService settings, Clock clock) {
 		this.reports = reports;
 		this.accounts = accounts;
 		this.currentBusiness = currentBusiness;
+		this.settings = settings;
 		this.clock = clock;
 	}
 
@@ -77,7 +87,7 @@ public class ReportService {
 		var rows = new ArrayList<TrialBalanceRow>();
 		var totalDebits = ZERO;
 		var totalCredits = ZERO;
-		for (var t : reports.totalsByAccount(null, date)) {
+		for (var t : closeEarlierYears(date).totals()) {
 			var net = t.debits().subtract(t.credits());
 			if (net.signum() == 0) {
 				continue;
@@ -95,7 +105,8 @@ public class ReportService {
 
 	public BalanceSheet balanceSheet(LocalDate asOf) {
 		var date = asOf != null ? asOf : today();
-		var totals = reports.totalsByAccount(null, date);
+		var closed = closeEarlierYears(date);
+		var totals = closed.totals();
 
 		var assets = section(totals, AccountType.ASSET);
 		var liabilities = section(totals, AccountType.LIABILITY);
@@ -108,8 +119,9 @@ public class ReportService {
 
 		var assetTotal = sum(totals, AccountType.ASSET);
 		var liabilitiesAndEquity = sum(totals, AccountType.LIABILITY).add(equityTotal);
-		return new BalanceSheet(date, now(), assets, liabilities, equity, Money.format(netIncome),
-				Money.format(liabilitiesAndEquity), assetTotal.compareTo(liabilitiesAndEquity) == 0);
+		return new BalanceSheet(date, now(), assets, liabilities, equity, Money.format(closed.retainedEarnings()),
+				Money.format(netIncome), Money.format(liabilitiesAndEquity),
+				assetTotal.compareTo(liabilitiesAndEquity) == 0);
 	}
 
 	public IncomeStatement incomeStatement(LocalDate from, LocalDate to) {
@@ -119,6 +131,64 @@ public class ReportService {
 		var netIncome = sum(totals, AccountType.REVENUE).subtract(sum(totals, AccountType.EXPENSE));
 		return new IncomeStatement(from, end, now(), section(totals, AccountType.REVENUE),
 				section(totals, AccountType.EXPENSE), Money.format(netIncome));
+	}
+
+	/**
+	 * Totals as of {@code asOf} after the computed year-end close: revenue and expense rows cover the current fiscal
+	 * year only, and prior years' income is credited to the Retained Earnings row. That row is the business's Retained
+	 * Earnings account (added in code order if it has no postings yet) or, without one, a computed row placed after the
+	 * balance-sheet accounts. The overall totals don't change.
+	 *
+	 * @param totals the rows, ordered by code
+	 * @param retainedEarnings the Retained Earnings line's balance, prior years' income included
+	 */
+	private record ClosedBooks(List<AccountTotals> totals, BigDecimal retainedEarnings) {
+	}
+
+	private ClosedBooks closeEarlierYears(LocalDate asOf) {
+		YearEndSettings yearEnd = settings.yearEnd(currentBusiness.id());
+		YearSplitTotals split = reports.totalsSplitAt(yearEnd.fiscalYearOf(asOf).start(), asOf);
+		var prior = split.priorYearsIncome();
+		var totals = new ArrayList<>(split.accounts());
+		var accountId = yearEnd.retainedEarningsAccountId();
+
+		if (accountId == null) {
+			if (prior.signum() != 0) {
+				int at = 0;
+				for (int i = 0; i < totals.size(); i++) {
+					if (!totals.get(i).type().closesAtYearEnd()) {
+						at = i + 1;
+					}
+				}
+				totals.add(at, new AccountTotals(null, null, RETAINED_EARNINGS_LINE, AccountType.EQUITY, ZERO, prior));
+			}
+			return new ClosedBooks(totals, prior);
+		}
+
+		for (int i = 0; i < totals.size(); i++) {
+			var t = totals.get(i);
+			if (accountId.equals(t.accountId())) {
+				var closed = new AccountTotals(t.accountId(), t.code(), t.name(), t.type(), t.debits(),
+						t.credits().add(prior));
+				totals.set(i, closed);
+				return new ClosedBooks(totals, closed.balance());
+			}
+		}
+		// No postings to the account through asOf: it shows prior years' income alone.
+		if (prior.signum() == 0) {
+			return new ClosedBooks(totals, ZERO);
+		}
+		var account = accounts.findByIdAndBusinessId(accountId, currentBusiness.id())
+			.orElseThrow(() -> new IllegalStateException("Retained Earnings account " + accountId + " not found"));
+		var row = new AccountTotals(account.getId(), account.getCode(), account.getName(), account.getType(), ZERO,
+				prior);
+		int at = 0;
+		while (at < totals.size() && totals.get(at).code() != null
+				&& totals.get(at).code().compareTo(account.getCode()) < 0) {
+			at++;
+		}
+		totals.add(at, row);
+		return new ClosedBooks(totals, row.balance());
 	}
 
 	private static ReportSection section(List<AccountTotals> totals, AccountType type) {

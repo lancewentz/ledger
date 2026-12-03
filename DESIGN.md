@@ -3,8 +3,9 @@
 **Design Document — v1.2**
 **Author:** Lance
 **Status:** v1.0 implemented through Phase 4. v1.1 (multiple businesses, roles, invitations) approved and implemented
-through Phase 6 (front end). v1.2 (fiscal year and year end) approved, to be built as Phase 9 after Phase 8. Notes
-marked *as built* record where the implementation differs from the original text.
+through Phase 7 (CI and end-to-end tests). v1.2 (fiscal year and year end) implemented as Phase 9, which was built
+before Phase 8: AWS deployment is on hold while hosting is decided. Notes marked *as built* record where the
+implementation differs from the original text.
 
 ### Revision history
 
@@ -374,6 +375,9 @@ Plus one demo user (`demo` / `demo1234`) and about 10 sample journal entries so 
   - `bookkeeper@ledger.local` / `bookkeeper1234`: a user in Demo Company only.
   - `second@ledger.local` / `second1234`: business admin of Second Company. *(Added when built: Second Company needs
     an admin of its own, A4.)*
+- `V9_1` (v1.2, §6.5) gives both businesses a Retained Earnings account and entries in their previous fiscal year.
+  Second Company has a June year end and is locked through 2026-06-30, so the demo shows a non-December year and a
+  lock date.
 
 ### 6.4 Businesses, Users and Isolation (V6–V8) *(new in v1.1)*
 
@@ -505,7 +509,7 @@ New SQLSTATEs to map in the error layer:
 ### 6.5 Year End (V9) *(new in v1.2)*
 
 V9 is the next free migration number when Phase 9 starts; if Phase 7 or 8 add migrations, it moves up, and so does its
-dev seed (`V9_1`).
+dev seed (`V9_1`). *(As built: Phase 9 came before Phase 8, and Phase 7 added no migrations, so it is V9.)*
 
 ```sql
 -- V9__year_end.sql (Phase 9), abridged
@@ -546,6 +550,23 @@ New SQLSTATEs to map in the error layer:
 
 The `V9_1` dev seed sets the demo businesses' Retained Earnings account to `3900` and adds entries in the previous
 fiscal year, so the demo shows prior-year income in retained earnings.
+
+*As built:*
+- The constraint names are named in `V9__year_end.sql`: `business_fiscal_year_end_month_check`,
+  `business_retained_earnings_same_business` (the composite foreign key) and the triggers
+  `business_retained_earnings_is_equity` and `account_retained_earnings_is_equity`.
+- The business-side Retained Earnings trigger reads the account `FOR SHARE`. That conflicts with a concurrent `UPDATE`
+  of the account's type, so the two triggers can't both pass on stale data.
+- The error layer reads the violated constraint's name from the PostgreSQL error itself (`PSQLException`; the JDBC
+  driver moved from `runtime` to `compile` scope for this). Hibernate only extracts names from PostgreSQL's own
+  "violates check constraint" messages, not from names raised by triggers with `USING CONSTRAINT`. Until Phase 9 the
+  A4–A6 mapping (§6.4) matched only because the trigger *function* names in the error's context line contain the
+  constraint names; it now uses the constraint name too.
+- Dev seed: Demo Company keeps a December year end and gets two FY2025 entries (prior-year income 6,500.00).
+  Second Company gets a June year end, a new `3900` Retained Earnings account, an FY2026 entry (1,800.00), and a lock
+  date of 2026-06-30 recorded as set by its admin. The entries are inserted before the lock date is set, because R11
+  would reject them afterwards. No lock date is set for Demo Company: the end-to-end tests post there with past
+  dates.
 
 ---
 
@@ -902,8 +923,13 @@ Complete in order. Each phase ends with passing tests and a commit.
   - Dependabot (`.github/dependabot.yml`): weekly, minor and patch updates grouped per ecosystem.
   - Front-end lint runs only in CI and Docker (see CLAUDE.md); at the start of Phase 7 it reported 12 warnings and
     no errors.
+    *(After Phase 9: the three warnings that pointed at real code were fixed, `react/only-export-components`
+    (hot reload only) was turned off, and lint now runs with `--deny-warnings`, so it stays at zero.)*
 
 ### Phase 8 — Deploy to AWS *(needs an AWS account — not yet created)*
+- *On hold (2026-12-03): Phase 9 was built first, and whether to deploy to AWS is still being decided. The Phase 8
+  proposal (one EC2 instance running Docker Compose behind Caddy, Terraform, SES, deploys from CI over OIDC) is not
+  started.*
 - Before starting: create an AWS account, enable MFA on the root user, create an IAM admin user, and **set a billing budget alert** (for example, $10/month).
 - Pick a simple, low-cost target: the front end on S3 + CloudFront, and the back end on App Runner or ECS Fargate (or a single small EC2 instance running Docker Compose for the cheapest option), with RDS PostgreSQL or Postgres on the same instance.
 - Infrastructure as code with Terraform (preferred) or AWS CDK.
@@ -935,6 +961,38 @@ Complete in order. Each phase ends with passing tests and a commit.
   - Each settings validation rule is tested, and a user who is not a business admin gets 403 on `PUT`.
   - Existing report tests are updated for the new meaning of `currentNetIncome`.
   - Coverage stays at 80% or more in `journal`, `report` and `business`.
+- *As built:*
+  - Built before Phase 8, by decision. V9 kept its number.
+  - `FiscalYear` (`startOf`, `containing`) lives in `common`, not `report`: the settings endpoint in `business` uses it
+    too, and `report` already depends on `business`. The front end mirrors it in `lib/dates.ts`
+    (`fiscalYearStart`), with tests on both sides for the same examples.
+  - Settings: `business.SettingsService` and `SettingsController`; the role check is in the controller, as for
+    members. `PUT` locks the business row first, so it waits for postings in progress (they lock the same row) and
+    concurrent setting changes apply in turn. An unknown account, or another business's, is 422 `unknown-account`,
+    as in the journal. Clearing the lock date counts as a change and is recorded. The `Business` entity uses
+    `@DynamicUpdate`, so a system admin's rename and an admin's settings change don't overwrite each other's columns.
+  - The journal and reports read the settings through `SettingsService.yearEnd(businessId)`. The R11 check runs after
+    the amount and balance checks and before the account lookup. The 422 includes a `lockedThrough` member.
+  - Reports: one query (`ReportRepository.totalsSplitAt`) returns the balance-sheet accounts' totals, the revenue and
+    expense totals since the fiscal year start, and the prior years' income, so each report reads a single snapshot.
+    The computed "Retained earnings" row (no account set) goes after the balance-sheet accounts on the trial balance.
+    A Retained Earnings account with no postings yet still shows prior years' income, in code order. Line names:
+    "Retained earnings" and "Current year net income" (v1.1: "Current net income").
+  - The R11 concurrency test (`PeriodLockTests`) holds an uncommitted lock-date change on the business row, starts a
+    posting through the API, waits until PostgreSQL shows it blocked on that row, then commits. The posting gets
+    422 `period-locked` and no entry number is used up.
+  - Front end:
+    - a Settings tab (the phone layout now has three rows of tabs);
+    - the settings page shows the "changes how every report splits equity" warning only when the month or account
+      is changed;
+    - the lock-date rule (`lockedDateProblem` in `balance.ts`) applies in the journal form and the reverse dialog;
+    - the income statement shows the fiscal year to date when the URL has no `from`; an empty `from` means all time;
+      presets: this month, this fiscal year, last fiscal year, all time.
+  - The chart of accounts takes its balances from today's trial balance, so revenue and expense accounts show the
+    current fiscal year there and the Retained Earnings account includes earlier years' income. The page says so.
+    An account's ledger still runs over all its postings.
+  - The JaCoCo rule now enforces 80% line coverage on `business` and `auth` as well as `journal` and `report`, as §9
+    asks from Phase 5 on.
 
 ---
 

@@ -77,7 +77,7 @@
 		<dependency>
 			<groupId>org.postgresql</groupId>
 			<artifactId>postgresql</artifactId>
-			<scope>runtime</scope>
+			<!-- compile, not runtime: GlobalExceptionHandler reads the violated constraint's name from PSQLException -->
 		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
@@ -170,6 +170,8 @@
 									<includes>
 										<include>com.lance.ledger.journal</include>
 										<include>com.lance.ledger.report</include>
+										<include>com.lance.ledger.business</include>
+										<include>com.lance.ledger.auth</include>
 									</includes>
 									<limits>
 										<limit>

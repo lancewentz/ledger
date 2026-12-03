@@ -25,6 +25,7 @@ import { MembersPage } from './features/members/MembersPage'
 import { BalanceSheetPage } from './features/reports/BalanceSheetPage'
 import { IncomeStatementPage } from './features/reports/IncomeStatementPage'
 import { TrialBalancePage } from './features/reports/TrialBalancePage'
+import { SettingsPage } from './features/settings/SettingsPage'
 
 export const routes: RouteObject[] = [
   {
@@ -56,6 +57,7 @@ export const routes: RouteObject[] = [
                   { path: 'reports/balance-sheet', element: <BalanceSheetPage /> },
                   { path: 'reports/income-statement', element: <IncomeStatementPage /> },
                   { path: 'members', element: <MembersPage /> },
+                  { path: 'settings', element: <SettingsPage /> },
                   { path: '*', element: <NotFoundPage /> },
                 ],
               },

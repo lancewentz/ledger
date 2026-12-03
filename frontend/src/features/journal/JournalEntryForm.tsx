@@ -8,7 +8,7 @@ import { errorMessage } from '../../components/errors'
 import { Button, cx, Input, Notice, TextField } from '../../components/ui'
 import { isIsoDate } from '../../lib/dates'
 import { formatMoney } from '../../lib/money'
-import { blankLine, checkLine, entryTotals, toRequestLines, type LineInput } from './balance'
+import { blankLine, checkLine, entryTotals, lockedDateProblem, toRequestLines, type LineInput } from './balance'
 
 const schema = z.object({
   entryDate: z.string().refine(isIsoDate, 'Enter a date.'),
@@ -27,7 +27,8 @@ export type JournalFormValues = z.infer<typeof schema>
 
 /**
  * The journal entry form (DESIGN.md §8.2): dynamic rows, a debit clears the row's credit and the reverse, live totals
- * with the difference in red, and Post enabled only when the entry balances with at least two valid lines.
+ * with the difference in red, and Post enabled only when the entry balances with at least two valid lines and is dated
+ * after the lock date (R11).
  */
 export function JournalEntryForm({
   accounts,
@@ -36,10 +37,13 @@ export function JournalEntryForm({
   submitting,
   error,
   onCancel,
+  lockedThrough,
 }: {
   /** Active accounts to choose from (R6). */
   accounts: readonly AccountSummary[]
   defaultDate: string
+  /** The business's lock date: the entry must be dated after it (R11). */
+  lockedThrough?: string | null
   onSubmit: (request: JournalEntryRequest) => void
   submitting?: boolean
   /** A server error from the last attempt (422s are shown inline). */
@@ -52,10 +56,12 @@ export function JournalEntryForm({
   })
   const { fields, append, remove } = useFieldArray({ control, name: 'lines' })
   const lines = (useWatch({ control, name: 'lines' }) ?? []) as LineInput[]
+  const entryDate = useWatch({ control, name: 'entryDate' }) ?? ''
   const totals = entryTotals(lines)
+  const dateLocked = lockedDateProblem(entryDate, lockedThrough)
 
   const submit = handleSubmit((v) => {
-    if (!entryTotals(v.lines).canPost) return
+    if (!entryTotals(v.lines).canPost || lockedDateProblem(v.entryDate, lockedThrough)) return
     onSubmit({
       entryDate: v.entryDate,
       description: v.description.trim(),
@@ -64,7 +70,9 @@ export function JournalEntryForm({
     })
   })
 
-  const whyNotPost = !totals.canPost
+  const whyNotPost = dateLocked
+    ? 'Choose a date after the lock date.'
+    : !totals.canPost
     ? totals.invalidLines > 0
       ? 'Fix the highlighted lines.'
       : totals.validLines < 2
@@ -77,7 +85,12 @@ export function JournalEntryForm({
   return (
     <form onSubmit={submit} noValidate className="space-y-5">
       <div className="grid gap-4 sm:grid-cols-[10rem_1fr_12rem]">
-        <TextField label="Date" type="date" error={formState.errors.entryDate?.message} {...register('entryDate')} />
+        <TextField
+          label="Date"
+          type="date"
+          error={formState.errors.entryDate?.message ?? dateLocked}
+          {...register('entryDate')}
+        />
         <TextField
           label="Description"
           placeholder="e.g. November office rent"
@@ -209,7 +222,7 @@ export function JournalEntryForm({
       {error ? <Notice tone="error">{errorMessage(error)}</Notice> : null}
 
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" variant="primary" disabled={!totals.canPost} busy={submitting}>
+        <Button type="submit" variant="primary" disabled={!totals.canPost || !!dateLocked} busy={submitting}>
           Post entry
         </Button>
         {onCancel && <Button onClick={onCancel}>Cancel</Button>}

@@ -19,13 +19,24 @@ import com.lance.ledger.business.CurrentBusiness;
 @Repository
 class ReportRepository {
 
-	/** Posted totals for one account over a date range. Balances follow from {@link AccountType#balance}. */
-	record AccountTotals(long accountId, String code, String name, AccountType type, BigDecimal debits,
+	/**
+	 * Posted totals for one account over a date range. Balances follow from {@link AccountType#balance}. The computed
+	 * "Retained earnings" row has no account, so its {@code accountId} and {@code code} are null.
+	 */
+	record AccountTotals(Long accountId, String code, String name, AccountType type, BigDecimal debits,
 			BigDecimal credits) {
 
 		BigDecimal balance() {
 			return type.balance(debits, credits);
 		}
+	}
+
+	/**
+	 * Totals as of a date with the year split at the fiscal year start (DESIGN.md §5.5): balance-sheet accounts cover
+	 * all time, revenue and expense accounts only the current fiscal year, and {@code priorYearsIncome} is revenue minus
+	 * expense dated before the fiscal year.
+	 */
+	record YearSplitTotals(List<AccountTotals> accounts, BigDecimal priorYearsIncome) {
 	}
 
 	/** One posted line on an account, with its entry header. */
@@ -57,6 +68,36 @@ class ReportRepository {
 		return jdbc.query(sql, params, (rs, n) -> new AccountTotals(rs.getLong("id"), rs.getString("code"),
 				rs.getString("name"), AccountType.valueOf(rs.getString("type")), rs.getBigDecimal("debits"),
 				rs.getBigDecimal("credits")));
+	}
+
+	/**
+	 * One query, so one snapshot: the accounts' totals through {@code asOf}, with revenue and expense lines dated before
+	 * {@code fiscalYearStart} taken out and summed into prior years' income. An account whose lines are all prior-year
+	 * income comes back with zero totals.
+	 */
+	YearSplitTotals totalsSplitAt(LocalDate fiscalYearStart, LocalDate asOf) {
+		var params = new MapSqlParameterSource("businessId", currentBusiness.id()).addValue("fyStart", fiscalYearStart)
+			.addValue("asOf", asOf);
+		var prior = new BigDecimal[] { new BigDecimal("0.00") };
+		var accounts = jdbc.query("""
+				SELECT a.id, a.code, a.name, a.type,
+				       COALESCE(SUM(l.debit)  FILTER (WHERE NOT x.closes OR e.entry_date >= :fyStart), 0.00) AS debits,
+				       COALESCE(SUM(l.credit) FILTER (WHERE NOT x.closes OR e.entry_date >= :fyStart), 0.00) AS credits,
+				       COALESCE(SUM(l.credit - l.debit) FILTER (WHERE x.closes AND e.entry_date < :fyStart), 0.00)
+				           AS prior_income
+				  FROM journal_line l
+				  JOIN journal_entry e ON e.id = l.entry_id AND e.business_id = l.business_id
+				  JOIN account a ON a.id = l.account_id AND a.business_id = l.business_id
+				 CROSS JOIN LATERAL (SELECT a.type IN ('REVENUE', 'EXPENSE') AS closes) x
+				 WHERE l.business_id = :businessId AND e.entry_date <= :asOf
+				 GROUP BY a.id
+				 ORDER BY a.code
+				""", params, (rs, n) -> {
+			prior[0] = prior[0].add(rs.getBigDecimal("prior_income"));
+			return new AccountTotals(rs.getLong("id"), rs.getString("code"), rs.getString("name"),
+					AccountType.valueOf(rs.getString("type")), rs.getBigDecimal("debits"), rs.getBigDecimal("credits"));
+		});
+		return new YearSplitTotals(accounts, prior[0]);
 	}
 
 	/** Debit and credit totals for one account over lines dated before {@code before}. */

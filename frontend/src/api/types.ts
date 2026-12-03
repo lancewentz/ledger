@@ -156,9 +156,10 @@ export interface AccountLedger {
   closingBalance: Money
 }
 
+/** A trial balance row; the computed "Retained earnings" row (no Retained Earnings account set) has no account. */
 export interface TrialBalanceRow {
-  accountId: number
-  code: string
+  accountId: number | null
+  code: string | null
   name: string
   type: AccountType
   debit: Money
@@ -174,7 +175,7 @@ export interface TrialBalance {
   balanced: boolean
 }
 
-/** A report line; the balance sheet's computed "current net income" line has no account. */
+/** A report line; the balance sheet's computed "Current year net income" and "Retained earnings" lines have no account. */
 export interface ReportLine {
   accountId: number | null
   code: string | null
@@ -194,6 +195,9 @@ export interface BalanceSheet {
   assets: ReportSection
   liabilities: ReportSection
   equity: ReportSection
+  /** The Retained Earnings line: earlier fiscal years' income, plus the account's own postings if one is set. */
+  retainedEarnings: Money
+  /** Net income of the fiscal year containing asOf, up to asOf. */
   currentNetIncome: Money
   totalLiabilitiesAndEquity: Money
   balanced: boolean
@@ -206,6 +210,31 @@ export interface IncomeStatement {
   revenue: ReportSection
   expenses: ReportSection
   netIncome: Money
+}
+
+// ---- Year-end settings (§5.5, §7.5)
+
+export interface FiscalYear {
+  start: IsoDate
+  end: IsoDate
+}
+
+export interface BusinessSettings {
+  /** 1–12: the fiscal year ends on the last day of this month. */
+  fiscalYearEndMonth: number
+  retainedEarningsAccount: { id: number; code: string; name: string } | null
+  /** Entries dated on or before this are rejected (R11); null when nothing is locked. */
+  lockedThrough: IsoDate | null
+  lockedThroughChangedAt: Instant | null
+  lockedThroughChangedBy: { id: number; displayName: string } | null
+  /** The fiscal year containing today. */
+  currentFiscalYear: FiscalYear
+}
+
+export interface SettingsRequest {
+  fiscalYearEndMonth: number
+  retainedEarningsAccountId: number | null
+  lockedThrough: IsoDate | null
 }
 
 // ---- Members and administration (§7.5, §7.6)

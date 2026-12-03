@@ -18,6 +18,7 @@ import com.lance.ledger.account.Account;
 import com.lance.ledger.account.AccountRepository;
 import com.lance.ledger.auth.CurrentUser;
 import com.lance.ledger.business.CurrentBusiness;
+import com.lance.ledger.business.SettingsService;
 import com.lance.ledger.common.BadRequestException;
 import com.lance.ledger.common.BusinessRuleException;
 import com.lance.ledger.common.ConflictException;
@@ -36,7 +37,9 @@ import com.lance.ledger.common.Search;
  * deactivated can still be corrected;</li>
  * <li>R8 an entry is reversed at most once (409); R9 entry numbers come from the business's counter;</li>
  * <li>R10 lines post only to accounts of the entry's business: an account of another business is reported exactly like
- * an unknown one (422), and composite foreign keys reject it again in the database.</li>
+ * an unknown one (422), and composite foreign keys reject it again in the database;</li>
+ * <li>R11 entries, reversals included, must be dated after the business's lock date (422 {@code period-locked}); the
+ * numbering trigger checks it again while holding the business row lock.</li>
  * </ul>
  */
 @Service
@@ -49,14 +52,16 @@ public class JournalService {
 	private final AccountRepository accounts;
 	private final CurrentUser currentUser;
 	private final CurrentBusiness currentBusiness;
+	private final SettingsService settings;
 	private final Clock clock;
 
 	public JournalService(JournalEntryRepository entries, AccountRepository accounts, CurrentUser currentUser,
-			CurrentBusiness currentBusiness, Clock clock) {
+			CurrentBusiness currentBusiness, SettingsService settings, Clock clock) {
 		this.entries = entries;
 		this.accounts = accounts;
 		this.currentUser = currentUser;
 		this.currentBusiness = currentBusiness;
+		this.settings = settings;
 		this.clock = clock;
 	}
 
@@ -105,6 +110,8 @@ public class JournalService {
 			throw new UnbalancedEntryException(debits, credits);
 		}
 
+		requireOpenPeriod(request.entryDate());
+
 		var byId = loadAccounts(lines.stream().map(JournalLineRequest::accountId).toList());
 		for (int i = 0; i < lines.size(); i++) {
 			var accountId = lines.get(i).accountId();
@@ -138,6 +145,7 @@ public class JournalService {
 		}
 
 		var date = request != null && request.entryDate() != null ? request.entryDate() : LocalDate.now(clock);
+		requireOpenPeriod(date);
 		var description = request != null && request.description() != null && !request.description().isBlank()
 				? request.description().strip()
 				: truncate("Reversal of entry #" + original.getEntryNumber() + ": " + original.getDescription());
@@ -158,6 +166,14 @@ public class JournalService {
 		var saved = entries.saveAndFlush(entry);
 		entries.checkBalanceConstraintsNow();
 		return saved;
+	}
+
+	/** R11. A reversal of an entry in a locked period is allowed, as long as the reversal itself is dated later. */
+	private void requireOpenPeriod(LocalDate date) {
+		var lockedThrough = settings.yearEnd(currentBusiness.id()).lockedThrough();
+		if (lockedThrough != null && !date.isAfter(lockedThrough)) {
+			throw new PeriodLockedException(date, lockedThrough);
+		}
 	}
 
 	private JournalEntry find(long id) {

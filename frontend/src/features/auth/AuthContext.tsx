@@ -31,7 +31,8 @@ const MAX_TIMER_MS = 2_147_483_647
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
-  const [state, setState] = useState<AuthState>({ status: 'loading' })
+  // With no stored session there is nothing to check, so start signed out rather than loading.
+  const [state, setState] = useState<AuthState>(() => (loadSession() ? { status: 'loading' } : { status: 'anonymous' }))
   const expiryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   const signOut = useCallback(
@@ -94,10 +95,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // On page load: restore the tab's token, if any, and check it with /auth/me.
   useEffect(() => {
     const stored = loadSession()
-    if (!stored) {
-      setState({ status: 'anonymous' })
-      return
-    }
+    if (!stored) return // the initial state is already anonymous
     setToken(stored.token)
     let cancelled = false
     authApi

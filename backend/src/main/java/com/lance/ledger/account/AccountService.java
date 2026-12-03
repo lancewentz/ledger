@@ -8,6 +8,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.lance.ledger.business.BusinessRepository;
 import com.lance.ledger.business.CurrentBusiness;
 import com.lance.ledger.common.BusinessRuleException;
 import com.lance.ledger.common.ConflictException;
@@ -21,6 +22,7 @@ import com.lance.ledger.common.Search;
  * <li>codes are unique within the business (409);</li>
  * <li>{@code code} and {@code type} are locked once the account has postings (422);</li>
  * <li>a parent must exist in the same business, have the same type, and not create a cycle (422);</li>
+ * <li>the business's Retained Earnings account stays EQUITY (422 {@code retained-earnings-not-equity}, §5.5);</li>
  * <li>there is no delete, only deactivate (R7).</li>
  * </ul>
  */
@@ -29,10 +31,12 @@ import com.lance.ledger.common.Search;
 public class AccountService {
 
 	private final AccountRepository accounts;
+	private final BusinessRepository businesses;
 	private final CurrentBusiness currentBusiness;
 
-	public AccountService(AccountRepository accounts, CurrentBusiness currentBusiness) {
+	public AccountService(AccountRepository accounts, BusinessRepository businesses, CurrentBusiness currentBusiness) {
 		this.accounts = accounts;
+		this.businesses = businesses;
 		this.currentBusiness = currentBusiness;
 	}
 
@@ -69,6 +73,13 @@ public class AccountService {
 		if ((codeChanged || typeChanged) && accounts.hasPostings(businessId, id)) {
 			throw new BusinessRuleException("account-locked", "Account code and type are locked",
 					"Account " + account.getCode() + " has postings, so its code and type cannot change.");
+		}
+		if (typeChanged && req.type() != AccountType.EQUITY
+				&& businesses.existsByIdAndRetainedEarningsAccountId(businessId, id)) {
+			throw new BusinessRuleException("retained-earnings-not-equity",
+					"Retained Earnings must be an equity account", "Account " + account.getCode()
+							+ " is this business's Retained Earnings account, so it must stay EQUITY. Choose another "
+							+ "Retained Earnings account in Settings first.");
 		}
 		if (codeChanged && accounts.existsByBusinessIdAndCodeAndIdNot(businessId, req.code(), id)) {
 			throw duplicateCode(req.code());

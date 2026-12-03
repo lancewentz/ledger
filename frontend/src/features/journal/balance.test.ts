@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { blankLine, checkLine, entryTotals, toRequestLines, type LineInput } from './balance'
+import { blankLine, checkLine, entryTotals, lockedDateProblem, toRequestLines, type LineInput } from './balance'
 
 const line = (accountId: string, debit = '', credit = '', memo = ''): LineInput => ({ accountId, debit, credit, memo })
 
@@ -74,5 +74,25 @@ describe('toRequestLines', () => {
       { accountId: 12, debit: '1500.00', credit: '0.00', memo: null },
       { accountId: 1, debit: '0.00', credit: '1500.00', memo: 'rent' },
     ])
+  })
+})
+
+describe('lockedDateProblem (R11)', () => {
+  it('rejects a date on or before the lock date', () => {
+    expect(lockedDateProblem('2025-12-31', '2025-12-31')).toBe(
+      'The books are locked through Dec 31, 2025. Use a later date.',
+    )
+    expect(lockedDateProblem('2024-06-01', '2025-12-31')).toBeDefined()
+  })
+
+  it('allows the day after, and anything when nothing is locked', () => {
+    expect(lockedDateProblem('2026-01-01', '2025-12-31')).toBeUndefined()
+    expect(lockedDateProblem('2020-01-01', null)).toBeUndefined()
+    expect(lockedDateProblem('2020-01-01', undefined)).toBeUndefined()
+  })
+
+  it('leaves an unfinished date to the date validation', () => {
+    expect(lockedDateProblem('', '2025-12-31')).toBeUndefined()
+    expect(lockedDateProblem('2025-02-30', '2025-12-31')).toBeUndefined()
   })
 })

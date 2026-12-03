@@ -22,6 +22,9 @@ public interface BusinessRepository extends JpaRepository<Business, Long> {
 			""")
 	Page<Business> search(@Param("status") BusinessStatus status, @Param("pattern") String pattern, Pageable pageable);
 
+	/** True when {@code accountId} is the business's Retained Earnings account (DESIGN.md §5.5). */
+	boolean existsByIdAndRetainedEarningsAccountId(long id, long accountId);
+
 	/** Locks the business row until the transaction ends (A4, see {@link LastAdminGuard}). */
 	@Query(value = "SELECT id FROM business WHERE id = :id FOR UPDATE", nativeQuery = true)
 	Optional<Long> lockById(@Param("id") long id);

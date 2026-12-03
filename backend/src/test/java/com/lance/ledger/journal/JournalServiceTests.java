@@ -23,6 +23,8 @@ import org.mockito.ArgumentCaptor;
 
 import com.lance.ledger.account.Account;
 import com.lance.ledger.account.AccountRepository;
+import com.lance.ledger.business.SettingsService;
+import com.lance.ledger.business.YearEndSettings;
 import com.lance.ledger.common.ApiException;
 import com.lance.ledger.common.BadRequestException;
 import com.lance.ledger.common.BusinessRuleException;
@@ -39,7 +41,8 @@ class JournalServiceTests {
 
 	JournalEntryRepository entries = mock(JournalEntryRepository.class);
 	AccountRepository accounts = mock(AccountRepository.class);
-	JournalService service = new JournalService(entries, accounts, () -> USER, () -> BUSINESS,
+	SettingsService settings = mock(SettingsService.class);
+	JournalService service = new JournalService(entries, accounts, () -> USER, () -> BUSINESS, settings,
 			Clock.fixed(TODAY.atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC));
 
 	Account cash = account(1L, "1000", true);
@@ -50,6 +53,7 @@ class JournalServiceTests {
 	void stubs() {
 		when(accounts.findAllByBusinessIdAndIdIn(eq(BUSINESS), any())).thenReturn(List.of(cash, rent, closed));
 		when(entries.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+		lockThrough(null);
 	}
 
 	// --- R1 ----------------------------------------------------------------------------------------------------------
@@ -220,6 +224,55 @@ class JournalServiceTests {
 		assertThatThrownBy(() -> service.reverse(404L, null)).isInstanceOf(NotFoundException.class);
 	}
 
+	// --- R11 ---------------------------------------------------------------------------------------------------------
+
+	@Test
+	void r11RejectsAnEntryOnOrBeforeTheLockDate() {
+		lockThrough(DATE);
+
+		assertThatThrownBy(() -> service.post(request(line(2, "10.00", null), line(1, null, "10.00"))))
+			.isInstanceOfSatisfying(BusinessRuleException.class, ex -> {
+				var problem = ex.toProblemDetail();
+				assertThat(problem.getType()).hasToString(ApiException.PROBLEM_TYPE_BASE + "period-locked");
+				assertThat(problem.getProperties()).containsEntry("lockedThrough", DATE.toString());
+			});
+		lockThrough(DATE.plusDays(5));
+		assertRule(() -> service.post(request(line(2, "10.00", null), line(1, null, "10.00"))), "period-locked");
+		verify(entries, never()).saveAndFlush(any());
+	}
+
+	@Test
+	void r11AllowsAnEntryTheDayAfterTheLockDate() {
+		lockThrough(DATE.minusDays(1));
+
+		service.post(request(line(2, "10.00", null), line(1, null, "10.00")));
+
+		verify(entries).saveAndFlush(any());
+	}
+
+	@Test
+	void r11RejectsAReversalDatedInALockedPeriodButAllowsALaterOne() {
+		when(entries.findWithLinesByIdAndBusinessId(10L, BUSINESS)).thenReturn(Optional.of(original()));
+		lockThrough(DATE);
+
+		assertRule(() -> service.reverse(10L, new ReverseRequest(DATE, null)), "period-locked");
+		verify(entries, never()).saveAndFlush(any());
+
+		// The original is in the locked period; the reversal (today by default) is not.
+		service.reverse(10L, null);
+		var captor = ArgumentCaptor.forClass(JournalEntry.class);
+		verify(entries).saveAndFlush(captor.capture());
+		assertThat(captor.getValue().getEntryDate()).isEqualTo(TODAY);
+	}
+
+	@Test
+	void r11ChecksTheDefaultReversalDateToo() {
+		when(entries.findWithLinesByIdAndBusinessId(10L, BUSINESS)).thenReturn(Optional.of(original()));
+		lockThrough(TODAY);
+
+		assertRule(() -> service.reverse(10L, null), "period-locked");
+	}
+
 	// --- list --------------------------------------------------------------------------------------------------------
 
 	@Test
@@ -229,6 +282,10 @@ class JournalServiceTests {
 	}
 
 	// --- helpers -----------------------------------------------------------------------------------------------------
+
+	private void lockThrough(LocalDate lockedThrough) {
+		when(settings.yearEnd(BUSINESS)).thenReturn(new YearEndSettings(12, null, lockedThrough));
+	}
 
 	private static Account account(long id, String code, boolean active) {
 		var account = mock(Account.class);

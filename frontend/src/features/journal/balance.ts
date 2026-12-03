@@ -2,6 +2,7 @@
 // is decimal.js on strings.
 
 import type { JournalLineRequest } from '../../api/types'
+import { formatDate, isIsoDate } from '../../lib/dates'
 import { Decimal, parseAmount, toMoneyString, ZERO } from '../../lib/money'
 
 export interface LineInput {
@@ -88,4 +89,13 @@ export function toRequestLines(lines: readonly LineInput[]): JournalLineRequest[
       credit: toMoneyString(check.credit ?? ZERO),
       memo: line.memo.trim() === '' ? null : line.memo.trim(),
     }))
+}
+
+/**
+ * R11: why an entry (or reversal) can't be dated `entryDate`, or undefined when it can. Entries dated on or before the
+ * business's lock date are rejected; ISO dates compare correctly as strings. The server checks this too.
+ */
+export function lockedDateProblem(entryDate: string, lockedThrough: string | null | undefined): string | undefined {
+  if (!lockedThrough || !isIsoDate(entryDate) || entryDate > lockedThrough) return undefined
+  return `The books are locked through ${formatDate(lockedThrough)}. Use a later date.`
 }

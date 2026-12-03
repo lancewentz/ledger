@@ -10,6 +10,7 @@ import type {
   AdminInviteRequest,
   BalanceSheet,
   Business,
+  BusinessSettings,
   BusinessCreateRequest,
   IncomeStatement,
   InviteRequest,
@@ -23,6 +24,7 @@ import type {
   MembershipRole,
   PageResponse,
   ReverseRequest,
+  SettingsRequest,
   TokenResponse,
   TrialBalance,
   UserSummary,
@@ -104,6 +106,12 @@ export const reportsApi = {
     request<BalanceSheet>(`${b(businessId)}/reports/balance-sheet`, { query: { asOf } }),
   incomeStatement: (businessId: number, from?: IsoDate, to?: IsoDate) =>
     request<IncomeStatement>(`${b(businessId)}/reports/income-statement`, { query: { from, to } }),
+}
+
+export const settingsApi = {
+  get: (businessId: number) => request<BusinessSettings>(`${b(businessId)}/settings`),
+  update: (businessId: number, body: SettingsRequest) =>
+    request<BusinessSettings>(`${b(businessId)}/settings`, { method: 'PUT', body }),
 }
 
 export const membersApi = {

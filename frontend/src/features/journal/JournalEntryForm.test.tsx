@@ -129,6 +129,28 @@ describe('JournalEntryForm', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Line 2 posts to account 1000, which is inactive.')
   })
 
+  it('rejects a date on or before the lock date next to the date and keeps Post disabled (R11)', async () => {
+    const { user, onSubmit } = renderForm({ lockedThrough: '2026-11-20' })
+    await user.type(screen.getByLabelText('Description'), 'Rent')
+    await pickAccount(user, 1, 'rent', 'Rent Expense')
+    await user.type(amount(1, 'debit'), '10')
+    await pickAccount(user, 2, 'cash', 'Cash')
+    await user.type(amount(2, 'credit'), '10')
+
+    expect(screen.getByText('The books are locked through Nov 20, 2026. Use a later date.')).toBeInTheDocument()
+    expect(screen.getByLabelText('Date')).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByText('Choose a date after the lock date.')).toBeInTheDocument()
+    expect(post()).toBeDisabled()
+
+    const date = screen.getByLabelText('Date')
+    await user.clear(date)
+    await user.type(date, '2026-11-21')
+    expect(screen.queryByText(/books are locked/)).not.toBeInTheDocument()
+    expect(post()).toBeEnabled()
+    await user.click(post())
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ entryDate: '2026-11-21' }))
+  })
+
   it('keeps at least two lines', async () => {
     const { user } = renderForm()
     expect(screen.getByRole('button', { name: 'Remove line 1' })).toBeDisabled()

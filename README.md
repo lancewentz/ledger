@@ -9,10 +9,13 @@ The goal is a simple, trustworthy core ledger that enforces real accounting rule
 can't be changed, and exact money math. One installation hosts many businesses, and each business's books are fully
 isolated from the others.
 
-**Status:** the app is complete through Phase 7: a REST API (accounts, journal entries, reports, businesses, roles,
-login, email invitations and password reset), a React front end for all of it, and GitHub Actions CI that runs every
-test plus Playwright end-to-end tests against the app in Docker. `docker compose up` runs the whole thing. AWS
-deployment is next, followed by fiscal-year close (see [Roadmap](#roadmap)).
+**Status:** the app is complete through Phase 7, plus Phase 9 (year end):
+- a REST API for accounts, journal entries, reports, businesses, roles, login, email invitations and password reset,
+  and fiscal years with a lock date;
+- a React front end for all of it;
+- GitHub Actions CI that runs every test, plus Playwright end-to-end tests against the app in Docker.
+
+`docker compose up` runs the whole thing. AWS deployment (Phase 8) is on hold (see [Roadmap](#roadmap)).
 
 <!-- Add a screenshot here, e.g. ![Ledger dashboard](docs/screenshot.png) -->
 
@@ -36,12 +39,17 @@ deployment is next, followed by fiscal-year close (see [Roadmap](#roadmap)).
 - **Accounts by email.** People are invited by email and set their own password through a one-time link; forgotten
   passwords are reset the same way. Stateless JWT login, BCrypt passwords; deactivating a user or changing a password
   takes effect on the very next request.
-- **Reports.** General ledger with running balances, trial balance, balance sheet (with current net income in equity)
-  and income statement, computed live from the posted lines.
+- **Reports.** General ledger with running balances, trial balance, balance sheet and income statement, computed live
+  from the posted lines.
+- **Year end without closing entries.** Each business sets its fiscal year-end month and a Retained Earnings account.
+  The balance sheet and trial balance move earlier years' income into retained earnings and show only this year's as
+  current net income, computed at report time, so changing the year end needs no re-closing. A lock date that a
+  business admin can move rejects postings and reversals into closed periods. The service checks it, and so does the
+  same database trigger that numbers entries, so a posting can't slip in while the lock date changes.
 - **A journal entry form that won't let you post a mistake.** Searchable account picker, live debit/credit totals,
   the difference in red until it balances, and Post enabled only for a balanced entry with at least two valid lines.
   Money is decimal math on strings in the browser too.
-- **Well tested.** About 250 back-end unit and integration tests run against a real PostgreSQL (Testcontainers),
+- **Well tested.** About 300 back-end unit and integration tests run against a real PostgreSQL (Testcontainers),
   including tests that the database itself rejects bad data and that one business can never reach another's. Vitest
   and React Testing Library cover the front end's money handling, the journal form and the sign-in and routing flows.
   Playwright end-to-end tests drive the real app in a browser, including reading an invitation email from Mailpit.
@@ -89,7 +97,7 @@ deployment is next, followed by fiscal-year close (see [Roadmap](#roadmap)).
 - GitHub Actions CI on every push and pull request: back-end tests with coverage, front-end lint, type check, tests
   and build, then both Docker images and the end-to-end tests
 - Dependabot: weekly updates for Actions, Maven, npm and Docker base images
-- AWS hosting (Phase 8, planned)
+- AWS hosting (Phase 8, on hold)
 
 ---
 
@@ -162,7 +170,7 @@ Demo logins (`dev` profile only):
 |---|---|---|
 | `demo@ledger.local` | `demo1234` | Business admin of Demo Company, user in Second Company |
 | `bookkeeper@ledger.local` | `bookkeeper1234` | User in Demo Company |
-| `second@ledger.local` | `second1234` | Business admin of Second Company |
+| `second@ledger.local` | `second1234` | Business admin of Second Company (June year end, locked through 2026-06-30) |
 | `admin@ledger.local` | `admin1234` | System admin |
 
 Or try the API directly (with the development setup on port 8080):
@@ -206,11 +214,11 @@ The project is being built in phases (details in [`DESIGN.md`](DESIGN.md) §10).
 - [x] Phase 5: multiple businesses with row-level security, roles and JWT login, email invitations and password reset
 - [x] Phase 6: React + TypeScript front end, and Docker images for the whole app
 - [x] Phase 7: GitHub Actions CI and Playwright end-to-end tests
-- [ ] Phase 8: deploy to AWS
-- [ ] Phase 9: year end. Each business sets its fiscal year-end month and a Retained Earnings account. The balance
-  sheet and trial balance then show prior years' income in retained earnings and only this year's as current net
-  income, computed live with no closing entries. A lock date that a business admin can move rejects postings into
-  closed periods, in the service and in the database.
+- [x] Phase 9: year end. Each business sets its fiscal year-end month and a Retained Earnings account. The balance
+  sheet and trial balance show prior years' income in retained earnings and only this year's as current net income,
+  computed live with no closing entries. A lock date that a business admin can move rejects postings into closed
+  periods, in the service and in the database.
+- [ ] Phase 8: deploy to AWS (on hold)
 
 Possible next steps after that: bank CSV import and reconciliation, an audit event log, report export.
 

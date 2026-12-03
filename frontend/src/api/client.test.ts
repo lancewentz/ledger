@@ -26,7 +26,7 @@ describe('request', () => {
     expect(url).toBe('/api/v1/things')
     expect(init?.method).toBe('POST')
     expect(init?.body).toBe('{"amount":"10.00"}')
-    expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer abc')
+    expect((init?.headers as Record<string, string> | undefined)?.Authorization).toBe('Bearer abc')
   })
 
   it('turns Problem Details into an ApiError with the slug and field errors', async () => {

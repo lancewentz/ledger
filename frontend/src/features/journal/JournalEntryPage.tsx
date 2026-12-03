@@ -27,6 +27,8 @@ import { formatDate, formatInstant, isIsoDate, today } from '../../lib/dates'
 import { sum } from '../../lib/money'
 import { businessKey } from '../business/queryKeys'
 import { useBusiness } from '../business/useBusiness'
+import { useSettings } from '../settings/useSettings'
+import { lockedDateProblem } from './balance'
 
 /** `/b/:id/journal/:entryId`: one entry with its lines and a Reverse button. */
 export function JournalEntryPage() {
@@ -164,6 +166,8 @@ function ReverseDialog({ entry, open, onClose }: { entry: JournalEntry; open: bo
   const queryClient = useQueryClient()
   const [date, setDate] = useState(today())
   const [description, setDescription] = useState('')
+  const settings = useSettings(business.id)
+  const dateLocked = lockedDateProblem(date, settings.data?.lockedThrough)
   const reverse = useMutation({
     mutationFn: () =>
       journalApi.reverse(business.id, entry.id, {
@@ -190,7 +194,14 @@ function ReverseDialog({ entry, open, onClose }: { entry: JournalEntry; open: bo
           journal.
         </p>
         <ErrorNotice error={reverse.error} />
-        <TextField label="Date" type="date" value={date} onChange={(ev) => setDate(ev.target.value)} required />
+        <TextField
+          label="Date"
+          type="date"
+          value={date}
+          onChange={(ev) => setDate(ev.target.value)}
+          error={dateLocked}
+          required
+        />
         <TextField
           label="Description (optional)"
           placeholder={`Reversal of entry #${entry.entryNumber}`}
@@ -200,7 +211,7 @@ function ReverseDialog({ entry, open, onClose }: { entry: JournalEntry; open: bo
         />
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="danger" busy={reverse.isPending} disabled={!isIsoDate(date)}>
+          <Button type="submit" variant="danger" busy={reverse.isPending} disabled={!isIsoDate(date) || !!dateLocked}>
             Post reversal
           </Button>
         </div>

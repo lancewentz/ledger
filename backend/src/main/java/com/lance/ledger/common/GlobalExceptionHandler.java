@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import org.postgresql.util.PSQLException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -39,6 +40,18 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 	/** V7 trigger constraints (A4, A5, A6) that the service checks first; a violation here is a conflict. */
 	private static final List<String> MEMBERSHIP_CONSTRAINTS = List.of("business_has_admin", "system_has_admin",
 			"system_admin_has_no_membership");
+
+	/**
+	 * V9 trigger constraints that the service checks first, with the 422 problem each maps to: R11 (a posting on or
+	 * before the lock date) and a Retained Earnings account that isn't EQUITY.
+	 */
+	private static final Map<String, BusinessRuleException> YEAR_END_CONSTRAINTS = Map.of(
+			"journal_entry_period_open",
+			new BusinessRuleException("period-locked", "Period is locked",
+					"The entry is dated on or before the business's lock date. Use a later date."),
+			"retained_earnings_is_equity",
+			new BusinessRuleException("retained-earnings-not-equity", "Retained Earnings must be an equity account",
+					"The Retained Earnings account must be an EQUITY account."));
 
 	/** One field-level validation error in a Problem Details {@code errors} array. */
 	public record FieldErrorItem(String field, String message) {
@@ -91,14 +104,18 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 	 */
 	@ExceptionHandler(DataIntegrityViolationException.class)
 	ResponseEntity<ProblemDetail> handleDataIntegrity(DataIntegrityViolationException ex) {
-		if (CHECK_VIOLATION.equals(sqlState(ex)) && ex.getMessage() != null
-				&& MEMBERSHIP_CONSTRAINTS.stream().anyMatch(ex.getMessage()::contains)) {
+		var constraint = constraintName(ex);
+		if (CHECK_VIOLATION.equals(sqlState(ex)) && MEMBERSHIP_CONSTRAINTS.contains(constraint)) {
 			log.warn("Membership rule caught by the database, not the service layer", ex);
 			var problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
 					"The change would leave a business without a business admin or the system without a system admin.");
 			problem.setType(ApiException.problemType("conflict"));
 			problem.setTitle("Conflict");
 			return ResponseEntity.status(HttpStatus.CONFLICT).body(problem);
+		}
+		if (CHECK_VIOLATION.equals(sqlState(ex)) && YEAR_END_CONSTRAINTS.containsKey(constraint)) {
+			log.warn("Year-end rule {} caught by the database, not the service layer", constraint);
+			return handleApiException(YEAR_END_CONSTRAINTS.get(constraint));
 		}
 		if (UNIQUE_VIOLATION.equals(sqlState(ex))) {
 			var problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
@@ -133,6 +150,20 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		problem.setDetail("The request has " + errors.size() + " invalid field(s).");
 		problem.setProperties(Map.of("errors", errors));
 		return handleExceptionInternal(ex, problem, headers, status, request);
+	}
+
+	/**
+	 * The constraint PostgreSQL reports as violated, including the names our triggers raise with
+	 * {@code USING CONSTRAINT = ...}. Hibernate only extracts names from PostgreSQL's own constraint messages, so this
+	 * reads the server's error fields instead.
+	 */
+	private static String constraintName(Throwable ex) {
+		for (Throwable t = ex; t != null; t = t.getCause()) {
+			if (t instanceof PSQLException psql && psql.getServerErrorMessage() != null) {
+				return psql.getServerErrorMessage().getConstraint();
+			}
+		}
+		return null;
 	}
 
 	private static String sqlState(Throwable ex) {
