@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { isApiError } from '../../api/client'
 import { authApi } from '../../api/endpoints'
 import { ErrorNotice } from '../../components/errors'
-import { Button, Notice, TextField } from '../../components/ui'
+import { Button, Notice, PasswordField, TextField } from '../../components/ui'
 import { useAuth } from './AuthContext'
 import { AuthCard } from './AuthCard'
 import { newPasswordFields, PASSWORD_HINT, passwordsMatch } from './passwords'
@@ -60,17 +60,15 @@ export function ActivatePage() {
           error={formState.errors.displayName?.message}
           {...register('displayName')}
         />
-        <TextField
+        <PasswordField
           label="Password"
-          type="password"
           autoComplete="new-password"
           hint={PASSWORD_HINT}
           error={formState.errors.password?.message}
           {...register('password')}
         />
-        <TextField
+        <PasswordField
           label="Repeat the password"
-          type="password"
           autoComplete="new-password"
           error={formState.errors.confirm?.message}
           {...register('confirm')}

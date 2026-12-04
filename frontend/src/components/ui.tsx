@@ -4,6 +4,7 @@ import {
   useEffect,
   useId,
   useRef,
+  useState,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
   type ReactNode,
@@ -113,6 +114,48 @@ export function TextField({
   return (
     <Field label={label} error={error} hint={hint} htmlFor={inputId}>
       <Input id={inputId} invalid={!!error} {...props} />
+    </Field>
+  )
+}
+
+/** A password input with an eye button that shows or hides what was typed. */
+export function PasswordField({
+  label,
+  error,
+  hint,
+  id,
+  className,
+  ...props
+}: Omit<InputProps, 'type'> & { label: string; error?: string; hint?: string }) {
+  const generated = useId()
+  const inputId = id ?? generated
+  const [visible, setVisible] = useState(false)
+  return (
+    <Field label={label} error={error} hint={hint} htmlFor={inputId}>
+      <div className="relative">
+        <Input
+          id={inputId}
+          type={visible ? 'text' : 'password'}
+          invalid={!!error}
+          className={cx('pr-9', className)}
+          {...props}
+        />
+        <button
+          type="button"
+          aria-label="Show password"
+          aria-pressed={visible}
+          title={visible ? 'Hide password' : 'Show password'}
+          aria-controls={inputId}
+          onClick={() => setVisible((v) => !v)}
+          className="absolute inset-y-0 right-0 flex items-center rounded-r-md px-2.5 text-slate-500 hover:text-slate-800 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-teal-600"
+        >
+          <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+            <circle cx="12" cy="12" r="3" />
+            {visible && <path d="M3 3l18 18" />}
+          </svg>
+        </button>
+      </div>
     </Field>
   )
 }

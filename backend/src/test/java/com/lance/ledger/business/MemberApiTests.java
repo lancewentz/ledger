@@ -242,7 +242,10 @@ class MemberApiTests {
 				statuses.add(future.get(60, TimeUnit.SECONDS));
 			}
 
-			assertThat(statuses).containsExactlyInAnyOrder(200, 409);
+			// One demotion wins. The other is refused: 409 if it got past the role check and then found the last
+			// admin, or 403 if the winner had already committed, so its caller was no longer an admin.
+			assertThat(statuses).containsOnlyOnce(200);
+			assertThat(statuses).filteredOn(s -> s != 200).singleElement().isIn(409, 403);
 			assertThat(jdbc.queryForObject("""
 					SELECT count(*) FROM business_membership
 					 WHERE business_id = ? AND role = 'BUSINESS_ADMIN' AND active""", Long.class, business))

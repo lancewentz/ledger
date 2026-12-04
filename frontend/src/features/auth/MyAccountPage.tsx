@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { isApiError } from '../../api/client'
 import { authApi } from '../../api/endpoints'
 import { ErrorNotice } from '../../components/errors'
-import { Button, Card, Notice, PageHeader, TextField } from '../../components/ui'
+import { Button, Card, Notice, PageHeader, PasswordField, TextField } from '../../components/ui'
 import { useAuth, useSession } from './AuthContext'
 import { PASSWORD_HINT, passwordSchema } from './passwords'
 
@@ -89,24 +89,21 @@ function PasswordForm() {
           <Notice tone="success">Password changed. Other devices signed in to your account have been signed out.</Notice>
         )}
         {!handled && <ErrorNotice error={change.error} />}
-        <TextField
+        <PasswordField
           label="Current password"
-          type="password"
           autoComplete="current-password"
           error={formState.errors.currentPassword?.message}
           {...register('currentPassword')}
         />
-        <TextField
+        <PasswordField
           label="New password"
-          type="password"
           autoComplete="new-password"
           hint={PASSWORD_HINT}
           error={formState.errors.password?.message}
           {...register('password')}
         />
-        <TextField
+        <PasswordField
           label="Repeat the new password"
-          type="password"
           autoComplete="new-password"
           error={formState.errors.confirm?.message}
           {...register('confirm')}

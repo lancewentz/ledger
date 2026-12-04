@@ -18,9 +18,9 @@ writing code.** Work one phase (§10) at a time and stop at the end of each phas
 | Run backend with demo data | `cd backend; ./mvnw spring-boot:run "-Dspring-boot.run.profiles=dev"` (logins in DESIGN.md §6.3, e.g. `demo@ledger.local` / `demo1234`, system admin `admin@ledger.local` / `admin1234`) |
 | Run backend with a throwaway DB | `cd backend; ./mvnw spring-boot:test-run` (Testcontainers, no Compose needed) |
 | End-to-end tests | Start the app (`docker compose up -d --build --wait`), then `cd e2e; npm ci; npx playwright install chromium; npm test` (Chromium runs on this machine). `E2E_BASE_URL` / `MAILPIT_URL` override `localhost:3000` / `localhost:8025` |
-| Lint the front end here | `npm run lint` is blocked locally (see Stack). Same check in Linux: `docker run --rm -v "${PWD}/frontend:/src:ro" node:24-alpine sh -c "mkdir /w && cd /src && tar cf - --exclude=node_modules --exclude=dist . \| tar xf - -C /w && cd /w && npx -y oxlint@<version in package-lock>"` |
+| Lint / test the front end here | `npm run lint` and `npm test` are blocked locally (see Stack). Run them in Linux from `frontend/`: `docker run --rm -v "${PWD}:/src:ro" node:24-alpine sh -c "mkdir /w && cd /src && tar cf - --exclude=node_modules --exclude=dist . \| tar xf - -C /w && cd /w && npm ci --silent && npm run lint && npm test"` |
 | CI | `.github/workflows/ci.yml` on every push and PR: jobs `backend` (`./mvnw -B verify`), `frontend` (lint, typecheck, test, build), then `e2e` (Compose + Playwright). Check a run with `gh run list` / `gh run view --log-failed` |
-| **Full test/check** (used by `;c`) | `cd backend; ./mvnw -B verify && cd ../frontend && npm run typecheck && npm test` |
+| **Full test/check** (used by `;c`) | `cd backend; ./mvnw -B verify && cd ../frontend && npm run typecheck && docker run --rm -v "${PWD}:/src:ro" node:24-alpine sh -c "mkdir /w && cd /src && tar cf - --exclude=node_modules --exclude=dist . \| tar xf - -C /w && cd /w && npm ci --silent && npm test"` (front-end tests in Docker, see Stack) |
 | Coverage report | Produced by `verify` at `backend/target/site/jacoco/index.html`. `verify` fails below 80% line coverage in `journal`, `report`, `business` or `auth` (DESIGN.md §9) |
 
 Docker must be running for the tests (Testcontainers) and for Compose.
@@ -37,8 +37,9 @@ Docker must be running for the tests (Testcontainers) and for Compose.
 - Front end (`frontend/`, Phase 6): Vite 8, React 19, TypeScript 7 (strict, `noUncheckedIndexedAccess`), Tailwind 4
   (`@tailwindcss/vite`), TanStack Query 5, React Router 8 (`createBrowserRouter`, components only, no loaders), React
   Hook Form 7 + Zod 4 (`@hookform/resolvers`), decimal.js; Vitest 5 + Testing Library + jsdom. Lint is oxlint (from
-  the Vite template). On this Windows ARM64 machine, Windows Application Control blocks oxlint's native binary, so
-  `npm run lint` fails locally; it runs in Linux (Docker/CI). It runs `oxlint --deny-warnings`, so a warning fails
+  the Vite template). On this Windows ARM64 machine, Windows Application Control blocks the native binaries of
+  oxlint and rolldown (used by Vitest), so `npm run lint` and `npm test` fail locally; they run in Linux (Docker/CI).
+  This is deliberate: don't allow-list the binaries in Windows. `npm run typecheck` still runs locally. Lint runs `oxlint --deny-warnings`, so a warning fails
   CI too. `react/only-export-components` is off in `.oxlintrc.json`: it only affects hot reload in `npm run dev`, and
   files like `ui.tsx` deliberately export helpers next to components.
 - End-to-end (`e2e/`, Phase 7): Playwright (`@playwright/test`, Chromium only) with its own `package.json` and lock

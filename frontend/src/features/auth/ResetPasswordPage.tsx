@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { isApiError } from '../../api/client'
 import { authApi } from '../../api/endpoints'
 import { ErrorNotice } from '../../components/errors'
-import { Button, Notice, TextField } from '../../components/ui'
+import { Button, Notice, PasswordField } from '../../components/ui'
 import { useAuth } from './AuthContext'
 import { AuthCard } from './AuthCard'
 import { newPasswordFields, PASSWORD_HINT, passwordsMatch } from './passwords'
@@ -40,18 +40,16 @@ export function ResetPasswordPage() {
     <AuthCard title="Choose a new password">
       <form onSubmit={handleSubmit((v) => reset.mutate(v))} className="space-y-4" noValidate>
         <ErrorNotice error={reset.error} />
-        <TextField
+        <PasswordField
           label="New password"
-          type="password"
           autoComplete="new-password"
           autoFocus
           hint={PASSWORD_HINT}
           error={formState.errors.password?.message}
           {...register('password')}
         />
-        <TextField
+        <PasswordField
           label="Repeat the new password"
-          type="password"
           autoComplete="new-password"
           error={formState.errors.confirm?.message}
           {...register('confirm')}

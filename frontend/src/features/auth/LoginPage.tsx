@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { isApiError } from '../../api/client'
 import { authApi } from '../../api/endpoints'
 import { errorMessage } from '../../components/errors'
-import { Button, Notice, TextField } from '../../components/ui'
+import { Button, Notice, PasswordField, TextField } from '../../components/ui'
 import { useAuth, type SessionEndReason } from './AuthContext'
 import { AuthCard } from './AuthCard'
 
@@ -64,9 +64,8 @@ export function LoginPage() {
           error={formState.errors.email?.message}
           {...register('email')}
         />
-        <TextField
+        <PasswordField
           label="Password"
-          type="password"
           autoComplete="current-password"
           error={formState.errors.password?.message}
           {...register('password')}
