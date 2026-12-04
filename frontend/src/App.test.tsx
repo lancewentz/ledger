@@ -74,6 +74,49 @@ describe('signing in', () => {
     expect(await screen.findByText('Your session has ended. Please sign in again.')).toBeInTheDocument()
     expect(getToken()).toBeNull()
   })
+
+  it('does not send the next user to the page someone signed out from', async () => {
+    storeSession()
+    const admin = { user: { ...demoMe.user, id: 2, systemAdmin: true }, businesses: [] }
+    mockApi({
+      'GET /auth/me': { status: 200, body: admin },
+      'GET /admin/businesses': { status: 200, body: { content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 } },
+      'POST /auth/login': { status: 200, body: loginResponse() },
+      ...dashboardApi,
+    })
+    const router = renderApp('/admin/businesses')
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }))
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Email'), 'demo@ledger.local')
+    await user.type(screen.getByLabelText('Password'), 'demo1234')
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    expect(await screen.findByRole('heading', { name: 'Demo Company' })).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/b/7')
+  })
+
+  it('after an expired session, sends only the same user back to where they were', async () => {
+    storeSession()
+    const admin = { user: { ...demoMe.user, id: 2, systemAdmin: true }, businesses: [] }
+    mockApi({
+      'GET /auth/me': { status: 200, body: admin },
+      'GET /admin/users': { status: 401, body: { title: 'Authentication required' } },
+      'POST /auth/login': { status: 200, body: loginResponse() },
+      ...dashboardApi,
+    })
+    const router = renderApp('/admin/users')
+    const user = userEvent.setup()
+
+    expect(await screen.findByText('Your session has ended. Please sign in again.')).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Email'), 'demo@ledger.local')
+    await user.type(screen.getByLabelText('Password'), 'demo1234')
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    expect(await screen.findByRole('heading', { name: 'Demo Company' })).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/b/7')
+  })
 })
 
 describe('routing by role and business', () => {

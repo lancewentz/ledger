@@ -19,6 +19,8 @@ type Values = z.infer<typeof schema>
 
 interface LocationState {
   from?: string
+  /** Set when a session expired: `from` is only for that user, not for someone else signing in. */
+  forUser?: number
   ended?: SessionEndReason
   message?: string
 }
@@ -36,7 +38,11 @@ export function LoginPage() {
     onSuccess: signIn,
   })
 
-  if (state.status === 'authenticated') return <Navigate to={locationState.from ?? '/'} replace />
+  if (state.status === 'authenticated') {
+    const { from, forUser } = locationState
+    const back = from && (forUser === undefined || forUser === state.user.id) ? from : '/'
+    return <Navigate to={back} replace />
+  }
 
   const ended = state.status === 'anonymous' ? (state.ended ?? locationState.ended) : undefined
 

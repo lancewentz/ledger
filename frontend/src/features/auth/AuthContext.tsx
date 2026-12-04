@@ -10,7 +10,8 @@ export type SessionEndReason = 'logout' | 'expired'
 
 type AuthState =
   | { status: 'loading' }
-  | { status: 'anonymous'; ended?: SessionEndReason }
+  /** `userId` is who was signed in when the session ended, so only they are sent back to where they were. */
+  | { status: 'anonymous'; ended?: SessionEndReason; userId?: number }
   | { status: 'authenticated'; user: User; businesses: MyBusiness[]; expiresAt: string }
 
 interface AuthContextValue {
@@ -41,7 +42,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setToken(null)
       clearSession()
       queryClient.clear()
-      setState({ status: 'anonymous', ended: reason })
+      setState((s) => ({
+        status: 'anonymous',
+        ended: reason,
+        userId: s.status === 'authenticated' ? s.user.id : undefined,
+      }))
     },
     [queryClient],
   )
