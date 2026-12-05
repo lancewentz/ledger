@@ -17,7 +17,13 @@ isolated from the others.
 
 `docker compose up` runs the whole thing. AWS deployment (Phase 8) is on hold (see [Roadmap](#roadmap)).
 
-<!-- Add a screenshot here, e.g. ![Ledger dashboard](docs/screenshot.png) -->
+| Dashboard | Journal entry (won't post until it balances) |
+|---|---|
+| ![Dashboard with cash, this month's revenue and expenses, and recent entries](docs/screenshots/dashboard.png) | ![New journal entry form showing live totals and a red difference](docs/screenshots/journal-entry.png) |
+| **Balance sheet** (prior years closed into retained earnings) | **Income statement** with revenue and expenses by fiscal year |
+| ![Balance sheet for Demo Company](docs/screenshots/balance-sheet.png) | ![Income statement with a bar chart by fiscal year](docs/screenshots/income-statement.png) |
+
+Screenshots show the demo data that `docker compose up` loads.
 
 ---
 
@@ -39,17 +45,20 @@ isolated from the others.
 - **Accounts by email.** People are invited by email and set their own password through a one-time link; forgotten
   passwords are reset the same way. Stateless JWT login, BCrypt passwords; deactivating a user or changing a password
   takes effect on the very next request.
-- **Reports.** General ledger with running balances, trial balance, balance sheet and income statement, computed live
-  from the posted lines.
+- **Reports.** General ledger with running balances, trial balance, balance sheet and income statement (with a
+  revenue-and-expenses-by-fiscal-year chart), computed live from the posted lines. The dashboard's cash figure sums
+  the accounts marked as cash or bank, never guessing from account names.
 - **Year end without closing entries.** Each business sets its fiscal year-end month and a Retained Earnings account.
   The balance sheet and trial balance move earlier years' income into retained earnings and show only this year's as
-  current net income, computed at report time, so changing the year end needs no re-closing. A lock date that a
+  current net income, computed at report time, so changing the year end needs no re-closing. Accounts marked as
+  owner's draws close the same way. A lock date that a
   business admin can move rejects postings and reversals into closed periods. The service checks it, and so does the
   same database trigger that numbers entries, so a posting can't slip in while the lock date changes.
 - **A journal entry form that won't let you post a mistake.** Searchable account picker, live debit/credit totals,
   the difference in red until it balances, and Post enabled only for a balanced entry with at least two valid lines.
-  Money is decimal math on strings in the browser too.
-- **Well tested.** About 300 back-end unit and integration tests run against a real PostgreSQL (Testcontainers),
+  Money is decimal math on strings in the browser too. Dates inside a locked period or past the end of next fiscal
+  year are rejected; future dates get a warning. Each entry records who posted it.
+- **Well tested.** About 320 back-end unit and integration tests run against a real PostgreSQL (Testcontainers),
   including tests that the database itself rejects bad data and that one business can never reach another's. Vitest
   and React Testing Library cover the front end's money handling, the journal form and the sign-in and routing flows.
   Playwright end-to-end tests drive the real app in a browser, including reading an invitation email from Mailpit.
@@ -88,7 +97,7 @@ isolated from the others.
 ### Testing
 | Layer | Tools |
 |---|---|
-| Backend | JUnit 5, Mockito, AssertJ, Testcontainers, JaCoCo coverage (80% minimum on the journal and report packages) |
+| Backend | JUnit 5, Mockito, AssertJ, Testcontainers, JaCoCo coverage (80% minimum line coverage in the journal, report, business and auth packages) |
 | Frontend | Vitest, React Testing Library |
 | End-to-end | Playwright (Chromium), against the app in Docker Compose; Mailpit's API for emails |
 
@@ -103,21 +112,7 @@ isolated from the others.
 
 ## Architecture
 
-```
-┌──────────────────────┐      HTTPS / JSON + JWT      ┌──────────────────────────┐        SMTP
-│  React + TypeScript  │  ─────────────────────────▶  │   Spring Boot REST API   │  ─────────────▶  Mailpit (local)
-│  (served by nginx)   │                              │  (Security, JPA,         │                  or SMTP service
-│                      │  ◀─────────────────────────  │   Validation, Mail)      │
-└──────────────────────┘                              └────────────┬─────────────┘
-                                                                   │ JPA / JDBC (as a restricted role)
-                                                                   ▼
-                                                      ┌──────────────────────────┐
-                                                      │  PostgreSQL 17           │
-                                                      │  row-level security,     │
-                                                      │  integrity triggers,     │
-                                                      │  Flyway migrations       │
-                                                      └──────────────────────────┘
-```
+![Architecture: the React front end calls the Spring Boot API over HTTPS with JSON and a JWT; the API uses PostgreSQL 17 as a restricted role and sends email over SMTP](docs/architecture.svg)
 
 See [`DESIGN.md`](DESIGN.md) for the full design: accounting rules, schema, API and phases.
 
@@ -226,4 +221,11 @@ Possible next steps after that: bank CSV import and reconciliation, an audit eve
 
 ## About
 
-Built by **Lance** <!-- link to LinkedIn -->, a senior Java engineer with 30+ years of experience on enterprise manufacturing systems. I'm using this project to build production-quality software on a modern Java/Spring and React stack.
+Built by **[Lance Wentz](https://www.linkedin.com/in/lance-wentz/)**, a senior Java engineer with 30+ years of
+experience, most recently on enterprise manufacturing systems. I'm using this project to build production-quality
+software on a modern Java/Spring and React stack.
+
+**How it was built.** I wrote the specification first ([`DESIGN.md`](DESIGN.md): the accounting rules, schema, API
+and phases) and built the app phase by phase with AI-assisted development (Claude Code). [`CLAUDE.md`](CLAUDE.md)
+holds the project conventions the assistant follows. I reviewed every change against the spec, and the rules that
+matter most are enforced by tests and by the database itself rather than by trust in any one layer.

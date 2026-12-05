@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 390" width="820" height="390" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-labelledby="title desc">
+  <title id="title">Ledger architecture</title>
+  <desc id="desc">The React and TypeScript front end, served by nginx, calls the Spring Boot REST API over HTTPS with JSON and a JWT. The API reads and writes PostgreSQL 17 through JPA and JDBC as a restricted role, and sends email over SMTP to Mailpit locally or to an SMTP service.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="820" height="390" rx="12" fill="#f8fafc"/>
+
+  <!-- Front end -->
+  <rect x="24" y="40" width="200" height="90" rx="10" fill="#ffffff" stroke="#0f766e" stroke-width="2"/>
+  <text x="124" y="78" text-anchor="middle" font-size="16" font-weight="600" fill="#0f172a">React + TypeScript</text>
+  <text x="124" y="102" text-anchor="middle" font-size="13" fill="#475569">served by nginx</text>
+
+  <!-- API -->
+  <rect x="300" y="24" width="220" height="122" rx="10" fill="#0f766e"/>
+  <text x="410" y="66" text-anchor="middle" font-size="16" font-weight="600" fill="#ffffff">Spring Boot REST API</text>
+  <text x="410" y="92" text-anchor="middle" font-size="13" fill="#ccfbf1">Security, JPA,</text>
+  <text x="410" y="112" text-anchor="middle" font-size="13" fill="#ccfbf1">Validation, Mail</text>
+
+  <!-- Mail -->
+  <rect x="596" y="40" width="200" height="90" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="696" y="78" text-anchor="middle" font-size="16" font-weight="600" fill="#0f172a">Mailpit (local)</text>
+  <text x="696" y="102" text-anchor="middle" font-size="13" fill="#475569">or an SMTP service</text>
+
+  <!-- Database (cylinder) -->
+  <path d="M300,250 v96 a110,16 0 0 0 220,0 v-96" fill="#ffffff" stroke="#0f766e" stroke-width="2"/>
+  <ellipse cx="410" cy="250" rx="110" ry="16" fill="#ccfbf1" stroke="#0f766e" stroke-width="2"/>
+  <text x="410" y="292" text-anchor="middle" font-size="16" font-weight="600" fill="#0f172a">PostgreSQL 17</text>
+  <text x="410" y="314" text-anchor="middle" font-size="13" fill="#475569">row-level security,</text>
+  <text x="410" y="332" text-anchor="middle" font-size="13" fill="#475569">integrity triggers,</text>
+  <text x="410" y="350" text-anchor="middle" font-size="13" fill="#475569">Flyway migrations</text>
+
+  <!-- Arrows -->
+  <line x1="226" y1="85" x2="296" y2="85" stroke="#475569" stroke-width="2" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <text x="261" y="70" text-anchor="middle" font-size="12" fill="#334155">HTTPS</text>
+  <text x="261" y="108" text-anchor="middle" font-size="12" fill="#334155">JSON + JWT</text>
+
+  <line x1="522" y1="85" x2="592" y2="85" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="557" y="74" text-anchor="middle" font-size="12" fill="#334155">SMTP</text>
+
+  <line x1="410" y1="148" x2="410" y2="230" stroke="#475569" stroke-width="2" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <text x="424" y="184" font-size="12" fill="#334155">JPA / JDBC</text>
+  <text x="424" y="201" font-size="12" fill="#334155">as a restricted role</text>
+</svg>
