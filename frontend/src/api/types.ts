@@ -48,6 +48,12 @@ export interface LoginResponse extends MeResponse {
   expiresAt: Instant
 }
 
+/** What a still-usable email link belongs to (POST /auth/activate/check, /auth/reset-password/check). */
+export interface LinkCheckResponse {
+  email: string
+  displayName: string
+}
+
 export interface TokenResponse {
   token: string
   expiresAt: Instant

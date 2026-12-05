@@ -603,7 +603,8 @@ fiscal year, so the demo shows prior-year income in retained earnings.
 - JSON only. Money is sent as **strings** (`"1250.00"`) so precision is never lost in JSON number parsing.
 - Dates use ISO-8601 (`"2026-11-20"`).
 - **Authentication.**
-  - All endpoints except `/auth/login`, `/auth/activate`, `/auth/forgot-password` and `/auth/reset-password` require
+  - All endpoints except `/auth/login`, `/auth/activate` (and `/check`), `/auth/forgot-password` and
+    `/auth/reset-password` (and `/check`) require
     `Authorization: Bearer <jwt>`.
   - The JWT holds only the user id (`sub`), `iat`, `exp` and `cv`, the user's `credentials_changed_at` in epoch
     milliseconds. *(As built: A7 compares `cv` with the stored value instead of comparing `iat`, whose one-second
@@ -625,11 +626,15 @@ fiscal year, so the demo shows prior-year income in retained earnings.
 | PUT | `/auth/me` | `{displayName}` |
 | POST | `/auth/change-password` | `{currentPassword, newPassword}`; invalidates earlier tokens and returns a new `{token, expiresAt}`. Wrong current password → 422 `wrong-password`; new password breaking the rules → 422 `invalid-password` |
 | POST | `/auth/activate` | `{token, displayName, password}` → same as login. Expired, used or unknown token → 422 `invalid-token` |
+| POST | `/auth/activate/check` | `{token}` → `{email, displayName}` (the name the inviter typed, to pre-fill the form) without using the link up. Same 422 `invalid-token` as activating |
 | POST | `/auth/forgot-password` | `{email}` → always 202 with no body |
 | POST | `/auth/reset-password` | `{token, password}` → 204; invalidates earlier tokens. Bad token → 422 `invalid-token` |
+| POST | `/auth/reset-password/check` | `{token}` → `{email, displayName}` without using the link up. Bad token → 422 `invalid-token` |
 
 Links in emails point to the front end (`${LEDGER_APP_BASE_URL}/activate?token=…`, `/reset-password?token=…`). The
-front end posts the token to the API and serves those pages with `Referrer-Policy: no-referrer`.
+front end posts the token to the API and serves those pages with `Referrer-Policy: no-referrer`. On load, those pages
+check the link first (the `/check` endpoints, POST so the token stays out of URLs and logs), so a used or expired link
+says so before the form is filled in.
 
 ### 7.2 Accounts
 

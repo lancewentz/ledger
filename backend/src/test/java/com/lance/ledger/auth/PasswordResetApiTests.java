@@ -84,6 +84,28 @@ class PasswordResetApiTests {
 	}
 
 	@Test
+	void checkingAResetLinkDoesNotUseItUp() throws Exception {
+		var token = resetToken();
+		check(token).andExpect(status().isOk()).andExpect(jsonPath("$.email").value(email));
+		check(token).andExpect(status().isOk());
+		reset(token, "a brand new passphrase").andExpect(status().isNoContent());
+
+		expectInvalidToken(check(token));
+	}
+
+	@Test
+	void aResetLinkDoesNotCheckAsAnInvitationAndADeactivatedUserFailsTheCheck() throws Exception {
+		var token = resetToken();
+		mvc.perform(post("/api/v1/auth/activate/check").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"token\": \"" + token + "\"}"))
+			.andExpect(status().isUnprocessableContent())
+			.andExpect(jsonPath("$.type").value(PROBLEMS + "invalid-token"));
+
+		jdbc.update("UPDATE app_user SET status = 'DEACTIVATED' WHERE id = ?", userId);
+		expectInvalidToken(check(token));
+	}
+
+	@Test
 	void aResetLinkWorksOnce() throws Exception {
 		var token = resetToken();
 		reset(token, "a brand new passphrase").andExpect(status().isNoContent());
@@ -154,6 +176,11 @@ class PasswordResetApiTests {
 	private ResultActions reset(String token, String password) throws Exception {
 		return mvc.perform(post("/api/v1/auth/reset-password").contentType(MediaType.APPLICATION_JSON)
 			.content("{\"token\": \"" + token + "\", \"password\": \"" + password + "\"}"));
+	}
+
+	private ResultActions check(String token) throws Exception {
+		return mvc.perform(post("/api/v1/auth/reset-password/check").contentType(MediaType.APPLICATION_JSON)
+			.content("{\"token\": \"" + token + "\"}"));
 	}
 
 	private ResultActions login(String password) throws Exception {

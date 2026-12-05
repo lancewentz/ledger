@@ -30,7 +30,9 @@ test('an onboarded business admin activates by email and signs in to the new bus
 
   await test.step('the new admin activates from the email link', async () => {
     await page.goto(activation)
-    await page.getByLabel('Your name').fill(admin.name)
+    // The name the system admin typed is pre-filled.
+    await expect(page.getByLabel('Your name')).toHaveValue(admin.name)
+    await expect(page.getByText(admin.email)).toBeVisible()
     await page.getByLabel('Password', { exact: true }).fill(admin.password)
     await page.getByLabel('Repeat the password').fill(admin.password)
     await page.getByRole('button', { name: 'Activate account' }).click()
@@ -39,14 +41,11 @@ test('an onboarded business admin activates by email and signs in to the new bus
     await expect(page.getByRole('banner')).toContainText(businessName)
   })
 
-  await test.step('the link is single use', async () => {
+  await test.step('the link is single use, and says so before showing a form', async () => {
     await signOut(page)
     await page.goto(activation)
-    await page.getByLabel('Your name').fill(admin.name)
-    await page.getByLabel('Password', { exact: true }).fill(admin.password)
-    await page.getByLabel('Repeat the password').fill(admin.password)
-    await page.getByRole('button', { name: 'Activate account' }).click()
     await expect(page.getByRole('heading', { name: "This invitation doesn't work" })).toBeVisible()
+    await expect(page.getByLabel('Your name')).toHaveCount(0)
   })
 
   await test.step('the new admin signs in with the new password', async () => {

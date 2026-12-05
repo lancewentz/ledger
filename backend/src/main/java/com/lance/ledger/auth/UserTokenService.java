@@ -64,6 +64,19 @@ public class UserTokenService {
 		return users.findById(stored.getUserId()).orElseThrow(UserTokenService::invalidToken);
 	}
 
+	/**
+	 * The user a link belongs to, without using the link up, or throws 422 {@code invalid-token}. Lets a page check a
+	 * link before the user fills in a form; {@link #consume} still decides when the form is sent.
+	 */
+	@Transactional(propagation = Propagation.MANDATORY)
+	AppUser peek(String token, Purpose purpose) {
+		var now = clock.instant();
+		var stored = tokens.peekByTokenHash(hash(token))
+			.filter(t -> t.getPurpose() == purpose && t.isUsable(now))
+			.orElseThrow(UserTokenService::invalidToken);
+		return users.findById(stored.getUserId()).orElseThrow(UserTokenService::invalidToken);
+	}
+
 	static BusinessRuleException invalidToken() {
 		return new BusinessRuleException("invalid-token", "Invalid or expired link",
 				"This link is invalid, has expired, or has already been used. Ask for a new one.");

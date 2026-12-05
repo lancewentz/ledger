@@ -23,6 +23,13 @@ public final class AuthDtos {
 			@NotBlank String password) {
 	}
 
+	public record LinkCheckRequest(@NotBlank String token) {
+	}
+
+	/** What a still-usable email link belongs to, so the page can greet the person and pre-fill their name. */
+	public record LinkCheckResponse(String email, String displayName) {
+	}
+
 	public record ForgotPasswordRequest(@NotBlank String email) {
 	}
 

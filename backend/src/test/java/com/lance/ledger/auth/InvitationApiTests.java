@@ -81,6 +81,40 @@ class InvitationApiTests {
 	}
 
 	@Test
+	void checkingALinkShowsWhoItIsForWithoutUsingItUp() throws Exception {
+		var email = TestAuth.uniqueEmail("check");
+		var token = invitedToken(email);
+
+		for (int i = 0; i < 2; i++) {
+			check(token).andExpect(status().isOk())
+				.andExpect(jsonPath("$.email").value(email))
+				.andExpect(jsonPath("$.displayName").value("Invitee"));
+		}
+		activate(token, "Chosen Name", "a long passphrase").andExpect(status().isOk());
+
+		expectInvalidToken(check(token));
+	}
+
+	@Test
+	void checkingRejectsEveryBadLinkLikeActivationDoes() throws Exception {
+		expectInvalidToken(check("no-such-token"));
+		anonymous.perform(post("/api/v1/auth/activate/check").contentType(MediaType.APPLICATION_JSON).content("{}"))
+			.andExpect(status().isBadRequest());
+
+		var expired = TestAuth.uniqueEmail("expired-check");
+		var expiredToken = invitedToken(expired);
+		jdbc.update("""
+				UPDATE user_token SET expires_at = now() - interval '1 minute'
+				 WHERE user_id = (SELECT id FROM app_user WHERE email = ?)""", expired);
+		expectInvalidToken(check(expiredToken));
+
+		var blocked = TestAuth.uniqueEmail("blocked-check");
+		var blockedToken = invitedToken(blocked);
+		jdbc.update("UPDATE app_user SET status = 'DEACTIVATED' WHERE email = ?", blocked);
+		expectInvalidToken(check(blockedToken));
+	}
+
+	@Test
 	void anActivationLinkWorksOnce() throws Exception {
 		var token = invitedToken(TestAuth.uniqueEmail("once"));
 		activate(token, "Once", "a long passphrase").andExpect(status().isOk());
@@ -255,6 +289,11 @@ class InvitationApiTests {
 		return anonymous.perform(post("/api/v1/auth/activate").contentType(MediaType.APPLICATION_JSON)
 			.content("{\"token\": \"" + token + "\", \"displayName\": \"" + displayName + "\", \"password\": \""
 					+ password + "\"}"));
+	}
+
+	private ResultActions check(String token) throws Exception {
+		return anonymous.perform(post("/api/v1/auth/activate/check").contentType(MediaType.APPLICATION_JSON)
+			.content("{\"token\": \"" + token + "\"}"));
 	}
 
 	private ResultActions login(String email, String password) throws Exception {

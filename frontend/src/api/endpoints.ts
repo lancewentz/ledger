@@ -18,6 +18,7 @@ import type {
   JournalEntry,
   JournalEntryRequest,
   JournalEntrySummary,
+  LinkCheckResponse,
   LoginResponse,
   MeResponse,
   Member,
@@ -41,6 +42,10 @@ export const authApi = {
     request<TokenResponse>('/auth/change-password', { method: 'POST', body: { currentPassword, newPassword } }),
   activate: (token: string, displayName: string, password: string) =>
     request<LoginResponse>('/auth/activate', { method: 'POST', body: { token, displayName, password } }),
+  checkInvitation: (token: string) =>
+    request<LinkCheckResponse>('/auth/activate/check', { method: 'POST', body: { token } }),
+  checkResetLink: (token: string) =>
+    request<LinkCheckResponse>('/auth/reset-password/check', { method: 'POST', body: { token } }),
   forgotPassword: (email: string) => request<void>('/auth/forgot-password', { method: 'POST', body: { email } }),
   resetPassword: (token: string, password: string) =>
     request<void>('/auth/reset-password', { method: 'POST', body: { token, password } }),

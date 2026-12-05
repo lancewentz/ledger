@@ -12,6 +12,8 @@ import org.springframework.web.bind.annotation.RestController;
 import com.lance.ledger.auth.AuthDtos.ActivateRequest;
 import com.lance.ledger.auth.AuthDtos.ChangePasswordRequest;
 import com.lance.ledger.auth.AuthDtos.ForgotPasswordRequest;
+import com.lance.ledger.auth.AuthDtos.LinkCheckRequest;
+import com.lance.ledger.auth.AuthDtos.LinkCheckResponse;
 import com.lance.ledger.auth.AuthDtos.LoginRequest;
 import com.lance.ledger.auth.AuthDtos.LoginResponse;
 import com.lance.ledger.auth.AuthDtos.MeResponse;
@@ -52,6 +54,16 @@ public class AuthController {
 		return service.activate(request.token(), request.displayName(), request.password());
 	}
 
+	@PostMapping("/activate/check")
+	@SecurityRequirements // public
+	@Operation(summary = "Check an invitation link without using it",
+			description = "The invited email and the name the inviter entered, to pre-fill the activation form. An "
+					+ "invalid, expired or used token is 422 invalid-token. POST so the token stays out of URLs and "
+					+ "access logs.")
+	public LinkCheckResponse checkInvitation(@Valid @RequestBody LinkCheckRequest request) {
+		return service.checkInvitation(request.token());
+	}
+
 	@PostMapping("/forgot-password")
 	@ResponseStatus(HttpStatus.ACCEPTED)
 	@SecurityRequirements // public
@@ -68,6 +80,14 @@ public class AuthController {
 			description = "Every earlier login token stops working. Bad token is 422 invalid-token.")
 	public void resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
 		service.resetPassword(request.token(), request.password());
+	}
+
+	@PostMapping("/reset-password/check")
+	@SecurityRequirements // public
+	@Operation(summary = "Check a password reset link without using it",
+			description = "The account's email and name. A bad token is 422 invalid-token.")
+	public LinkCheckResponse checkReset(@Valid @RequestBody LinkCheckRequest request) {
+		return service.checkReset(request.token());
 	}
 
 	@GetMapping("/me")

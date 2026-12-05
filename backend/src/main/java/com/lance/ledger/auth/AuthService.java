@@ -9,6 +9,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.lance.ledger.auth.AuthDtos.LinkCheckResponse;
 import com.lance.ledger.auth.AuthDtos.LoginResponse;
 import com.lance.ledger.auth.AuthDtos.MeResponse;
 import com.lance.ledger.auth.AuthDtos.MyBusiness;
@@ -82,6 +83,24 @@ public class AuthService {
 		user.activate(displayName.strip(), passwords.encode(password), clock.instant());
 		users.flush();
 		return loggedIn(user);
+	}
+
+	/** Checks an invitation link without using it: the invited email and the name the inviter typed. */
+	public LinkCheckResponse checkInvitation(String token) {
+		var user = links.peek(token, Purpose.INVITE);
+		if (user.getStatus() != UserStatus.INVITED) {
+			throw UserTokenService.invalidToken();
+		}
+		return new LinkCheckResponse(user.getEmail(), user.getDisplayName());
+	}
+
+	/** Checks a password reset link without using it. */
+	public LinkCheckResponse checkReset(String token) {
+		var user = links.peek(token, Purpose.RESET);
+		if (user.getStatus() != UserStatus.ACTIVE) {
+			throw UserTokenService.invalidToken();
+		}
+		return new LinkCheckResponse(user.getEmail(), user.getDisplayName());
 	}
 
 	/**

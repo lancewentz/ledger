@@ -17,6 +17,10 @@ public interface UserTokenRepository extends JpaRepository<UserToken, Long> {
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	Optional<UserToken> findByTokenHash(String tokenHash);
 
+	/** Reads a token without locking it, to check a link before it is used. */
+	@Query("select t from UserToken t where t.tokenHash = :tokenHash")
+	Optional<UserToken> peekByTokenHash(@Param("tokenHash") String tokenHash);
+
 	/** Marks the user's unused tokens of {@code purpose} as used, so only the newest link works. */
 	@Modifying(flushAutomatically = true)
 	@Query("""

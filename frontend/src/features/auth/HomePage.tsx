@@ -16,7 +16,7 @@ export function HomePage() {
       <PageHeader title="Choose a business" subtitle={`Signed in as ${user.email}`} />
       {businesses.length === 0 ? (
         <Card className="p-6 text-sm text-slate-600">
-          You aren't a member of any business yet. Ask a business admin to invite you.
+          You don't have access to any business right now. Ask a business admin to invite you.
         </Card>
       ) : (
         <Card>

@@ -1,13 +1,14 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
-import { useNavigate, useSearchParams } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { z } from 'zod'
 
 import { isApiError } from '../../api/client'
 import { authApi } from '../../api/endpoints'
+import type { LinkCheckResponse } from '../../api/types'
 import { ErrorNotice } from '../../components/errors'
-import { Button, Notice, PasswordField, TextField } from '../../components/ui'
+import { Button, Loading, Notice, PasswordField, TextField } from '../../components/ui'
 import { useAuth } from './AuthContext'
 import { AuthCard } from './AuthCard'
 import { newPasswordFields, PASSWORD_HINT, passwordsMatch } from './passwords'
@@ -20,15 +21,40 @@ const schema = z
   .refine(passwordsMatch, { path: ['confirm'], message: "The passwords don't match." })
 type Values = z.infer<typeof schema>
 
-/** `/activate?token=`: an invited user sets a name and password, and is signed in. */
+/**
+ * `/activate?token=`: an invited user sets a name and password, and is signed in. The link is checked first (without
+ * using it up), so a used or expired link says so before anyone fills in the form, and the name the inviter typed is
+ * pre-filled.
+ */
 export function ActivatePage() {
   const [params] = useSearchParams()
   const token = params.get('token') ?? ''
+  const check = useQuery({
+    queryKey: ['link', 'invite', token],
+    queryFn: () => authApi.checkInvitation(token),
+    enabled: token !== '',
+    retry: false,
+    gcTime: 0,
+  })
+
+  if (!token || isApiError(check.error, 'invalid-token')) return <InvalidInvitation />
+  if (check.isPending) {
+    return (
+      <AuthCard title="Welcome to Ledger">
+        <Loading label="Checking your invitation…" />
+      </AuthCard>
+    )
+  }
+  // Any other failure (network, server): show the form anyway; activating reports the real problem.
+  return <ActivateForm token={token} invitation={check.data} />
+}
+
+function ActivateForm({ token, invitation }: { token: string; invitation: LinkCheckResponse | undefined }) {
   const navigate = useNavigate()
   const { signIn } = useAuth()
   const { register, handleSubmit, formState } = useForm<Values>({
     resolver: zodResolver(schema),
-    defaultValues: { displayName: '', password: '', confirm: '' },
+    defaultValues: { displayName: invitation?.displayName ?? '', password: '', confirm: '' },
   })
   const activate = useMutation({
     mutationFn: (v: Values) => authApi.activate(token, v.displayName, v.password),
@@ -38,20 +64,21 @@ export function ActivatePage() {
     },
   })
 
-  if (!token || isApiError(activate.error, 'invalid-token')) {
-    return (
-      <AuthCard title="This invitation doesn't work">
-        <Notice tone="error">
-          The link is invalid, has expired, or has already been used. Ask the person who invited you to send a new one.
-        </Notice>
-      </AuthCard>
-    )
-  }
+  if (isApiError(activate.error, 'invalid-token')) return <InvalidInvitation />
 
   return (
     <AuthCard title="Welcome to Ledger">
       <form onSubmit={handleSubmit((v) => activate.mutate(v))} className="space-y-4" noValidate>
-        <p className="text-sm text-slate-600">Set your name and a password to activate your account.</p>
+        <p className="text-sm text-slate-600">
+          {invitation ? (
+            <>
+              Activate the account for <span className="font-medium text-slate-900">{invitation.email}</span>. Check
+              your name and choose a password.
+            </>
+          ) : (
+            'Set your name and a password to activate your account.'
+          )}
+        </p>
         <ErrorNotice error={activate.error} />
         <TextField
           label="Your name"
@@ -77,6 +104,22 @@ export function ActivatePage() {
           Activate account
         </Button>
       </form>
+    </AuthCard>
+  )
+}
+
+function InvalidInvitation() {
+  return (
+    <AuthCard title="This invitation doesn't work">
+      <Notice tone="error">
+        The link is invalid, has expired, or has already been used. If you've already activated your account, sign in.
+        Otherwise ask the person who invited you to send a new one.
+      </Notice>
+      <p className="mt-4 text-sm">
+        <Link to="/login" className="text-teal-700 hover:underline">
+          Sign in
+        </Link>
+      </p>
     </AuthCard>
   )
 }
