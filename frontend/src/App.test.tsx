@@ -36,7 +36,7 @@ describe('signing in', () => {
 
     expect(await screen.findByRole('heading', { name: 'Demo Company' })).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/b/7')
-    expect(await screen.findByText('12,500.00')).toBeInTheDocument() // cash
+    expect(await screen.findByText('12,000.00')).toBeInTheDocument() // cash: the CASH account only
     // Rendered twice: the phone list and the wider-screen table (CSS shows one).
     expect(await screen.findAllByText('Consulting invoice')).toHaveLength(2)
     expect(getToken()).toBe('token-1')

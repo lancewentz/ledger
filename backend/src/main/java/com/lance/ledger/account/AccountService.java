@@ -23,6 +23,7 @@ import com.lance.ledger.common.Search;
  * <li>{@code code} and {@code type} are locked once the account has postings (422);</li>
  * <li>a parent must exist in the same business, have the same type, and not create a cycle (422);</li>
  * <li>the business's Retained Earnings account stays EQUITY (422 {@code retained-earnings-not-equity}, §5.5);</li>
+ * <li>a subtype fits the account type: CASH for ASSET, DRAWS for EQUITY (422 {@code invalid-subtype});</li>
  * <li>there is no delete, only deactivate (R7).</li>
  * </ul>
  */
@@ -56,9 +57,10 @@ public class AccountService {
 		if (accounts.existsByBusinessIdAndCode(businessId, req.code())) {
 			throw duplicateCode(req.code());
 		}
+		checkSubtype(req);
 		checkParent(null, req.type(), req.parentId());
-		var saved = accounts.saveAndFlush(
-				new Account(businessId, req.code(), req.name(), req.type(), req.description(), req.parentId()));
+		var saved = accounts.saveAndFlush(new Account(businessId, req.code(), req.name(), req.type(), req.subtype(),
+				req.description(), req.parentId()));
 		return toResponse(saved);
 	}
 
@@ -89,9 +91,10 @@ public class AccountService {
 					"Account " + account.getCode() + " has child accounts of type " + account.getType()
 							+ "; a parent and its children must have the same type.");
 		}
+		checkSubtype(req);
 		checkParent(id, req.type(), req.parentId());
 
-		account.update(req.code(), req.name(), req.type(), req.description(), req.parentId());
+		account.update(req.code(), req.name(), req.type(), req.subtype(), req.description(), req.parentId());
 		accounts.flush();
 		return toResponse(account);
 	}
@@ -115,6 +118,15 @@ public class AccountService {
 	private Account find(long id) {
 		return accounts.findByIdAndBusinessId(id, currentBusiness.id())
 			.orElseThrow(() -> new NotFoundException("Account", id));
+	}
+
+	/** A subtype fits one account type only (DB constraint {@code account_subtype_matches_type}). */
+	private static void checkSubtype(AccountRequest req) {
+		if (req.subtype() != null && req.subtype().type() != req.type()) {
+			throw new BusinessRuleException("invalid-subtype", "Subtype doesn't fit the account type",
+					"Subtype " + req.subtype() + " is only for " + req.subtype().type() + " accounts, but this account is "
+							+ req.type() + ".");
+		}
 	}
 
 	/** {@code selfId} is null when creating. */
@@ -149,7 +161,7 @@ public class AccountService {
 	private AccountResponse toResponse(Account a) {
 		var totals = accounts.postingTotals(a.getBusinessId(), a.getId());
 		var balance = a.getType().balance(totals.getDebits(), totals.getCredits());
-		return new AccountResponse(a.getId(), a.getCode(), a.getName(), a.getType(), a.getParentId(),
+		return new AccountResponse(a.getId(), a.getCode(), a.getName(), a.getType(), a.getSubtype(), a.getParentId(),
 				a.getDescription(), a.isActive(), accounts.hasPostings(a.getBusinessId(), a.getId()), Money.format(balance),
 				a.getCreatedAt(), a.getUpdatedAt());
 	}

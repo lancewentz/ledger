@@ -12,6 +12,7 @@ const account = (id: number, code: string, name: string, type: AccountSummary['t
   code,
   name,
   type,
+  subtype: null,
   parentId: null,
   description: null,
   active: true,

@@ -37,13 +37,13 @@ import com.lance.ledger.journal.JournalService;
  * <p>
  * The books (all in one business):
  * <pre>
- *   2020-08-01  owner invests 10,000      FY2031 (June)   FY2030 (December)
- *   2020-09-01  sales 4,000               FY2031          FY2030
- *   2021-03-01  rent 1,000                FY2031          FY2031
- *   2021-07-15  sales 2,500               FY2032          FY2031
- *   2021-08-01  rent 700                  FY2032          FY2031
- *   2022-02-01  300 straight to RE        FY2032          FY2032
- *   2022-09-01  sales 1,000               FY2033          FY2032
+ *   2020-08-01  owner invests 10,000      FY2021 (June)   FY2020 (December)
+ *   2020-09-01  sales 4,000               FY2021          FY2020
+ *   2021-03-01  rent 1,000                FY2021          FY2021
+ *   2021-07-15  sales 2,500               FY2022          FY2021
+ *   2021-08-01  rent 700                  FY2022          FY2021
+ *   2022-02-01  300 straight to RE        FY2022          FY2022
+ *   2022-09-01  sales 1,000               FY2023          FY2022
  * </pre>
  */
 @Import(TestcontainersConfiguration.class)
@@ -107,13 +107,13 @@ class YearEndReportTests {
 	void juneYearEndWithARetainedEarningsAccount() {
 		settings(6, retained);
 
-		// End of FY2031: nothing earlier, all of FY2031's income (4000 - 1000) is current.
+		// End of FY2021: nothing earlier, all of FY2021's income (4000 - 1000) is current.
 		expect("2021-06-30", "0.00", "3000.00", "4000.00");
-		// First day of FY2032: FY2031's income moves into retained earnings.
+		// First day of FY2022: FY2021's income moves into retained earnings.
 		expect("2021-07-01", "3000.00", "0.00", "0.00");
-		// End of FY2032: the direct posting of 300 adds to it; FY2032 earned 2500 - 700.
+		// End of FY2022: the direct posting of 300 adds to it; FY2022 earned 2500 - 700.
 		expect("2022-06-30", "3300.00", "1800.00", "2500.00");
-		// FY2033: both earlier years are retained.
+		// FY2023: both earlier years are retained.
 		expect("2022-12-31", "5100.00", "1000.00", "1000.00");
 
 		var bs = reports.balanceSheet(LocalDate.parse("2022-12-31"));
@@ -147,10 +147,42 @@ class YearEndReportTests {
 	void decemberYearEnd() {
 		settings(12, retained);
 
-		// FY2030 earned 4000; FY2031 earned -1000 + 2500 - 700.
+		// FY2020 earned 4000; FY2021 earned -1000 + 2500 - 700.
 		expect("2020-12-31", "0.00", "4000.00", "4000.00");
 		expect("2021-12-31", "4000.00", "800.00", "2500.00");
 		expect("2022-12-31", "5100.00", "1000.00", "1000.00");
+	}
+
+	@Test
+	void drawsCloseIntoRetainedEarningsAtEachYearEnd() {
+		settings(12, retained);
+		long draws = account("3100", AccountType.EQUITY);
+		post("2020-10-01", draws, cash, "600.00"); // FY2020
+		post("2021-05-01", draws, cash, "250.00"); // FY2021
+		post("2022-04-01", draws, cash, "100.00"); // FY2022
+
+		// An ordinary equity account keeps every year's draws.
+		assertThat(equityLine("2022-12-31", draws)).isEqualTo("-950.00");
+		expect("2022-12-31", "5100.00", "1000.00", "1000.00");
+
+		subtype(draws, "DRAWS");
+		// Marked as draws, it shows the current year's only; earlier years' come off retained earnings.
+		expect("2020-12-31", "0.00", "4000.00", "4000.00");
+		assertThat(equityLine("2020-12-31", draws)).isEqualTo("-600.00");
+		expect("2021-12-31", "3400.00", "800.00", "2500.00");
+		assertThat(equityLine("2021-12-31", draws)).isEqualTo("-250.00");
+		expect("2022-12-31", "4250.00", "1000.00", "1000.00");
+		assertThat(equityLine("2022-12-31", draws)).isEqualTo("-100.00");
+		// First day of a year with no draws yet: the row is gone, all of them are retained.
+		expect("2023-01-01", "5150.00", "0.00", "0.00");
+		assertThat(equityLine("2023-01-01", draws)).isNull();
+
+		// Without a Retained Earnings account the computed line takes them: 4800 income - 850 draws before FY2022.
+		settings(12, null);
+		var bs = reports.balanceSheet(LocalDate.parse("2022-12-31"));
+		assertThat(bs.balanced()).isTrue();
+		assertThat(bs.retainedEarnings()).isEqualTo("3950.00");
+		assertThat(equityLine("2022-12-31", draws)).isEqualTo("-100.00");
 	}
 
 	@Test
@@ -212,6 +244,18 @@ class YearEndReportTests {
 	private void settings(int month, Long retainedEarnings) {
 		jdbc.update("UPDATE business SET fiscal_year_end_month = ?, retained_earnings_account_id = ? WHERE id = ?",
 				month, retainedEarnings, business);
+	}
+
+	/** The account's amount on the balance sheet's equity section, or null when it isn't listed. */
+	private String equityLine(String asOf, long accountId) {
+		return reports.balanceSheet(LocalDate.parse(asOf)).equity().lines().stream()
+			.filter(l -> Long.valueOf(accountId).equals(l.accountId())).map(ReportLine::amount).findFirst()
+			.orElse(null);
+	}
+
+	private void subtype(long accountId, String subtype) {
+		tx.execute(s -> jdbc.update("UPDATE account SET subtype = ? WHERE id = ? AND business_id = ?", subtype,
+				accountId, business));
 	}
 
 	private long account(String code, AccountType type) {

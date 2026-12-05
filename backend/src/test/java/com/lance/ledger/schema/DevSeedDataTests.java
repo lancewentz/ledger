@@ -53,7 +53,7 @@ class DevSeedDataTests {
 	@Test
 	void devProfileAppliesSeedMigrations() {
 		assertThat(Arrays.stream(flyway.info().applied()).map(MigrationInfo::getVersion).map(Object::toString))
-			.containsExactly("1", "2", "3", "4", "5", "6", "6.1", "7", "7.1", "8", "9", "9.1", "9.2");
+			.containsExactly("1", "2", "3", "4", "5", "6", "6.1", "7", "7.1", "8", "9", "9.1", "9.2", "10", "10.1");
 	}
 
 	@Test
@@ -195,6 +195,31 @@ class DevSeedDataTests {
 		assertThat(priorIncome("Demo Company", "2026-01-01")).isEqualByComparingTo("14367.95");
 		assertThat(priorIncome("Demo Company", "2024-01-01")).isEqualByComparingTo("6060.25");
 		assertThat(priorIncome("Second Company", "2026-07-01")).isEqualByComparingTo("1800.00");
+	}
+
+	@Test
+	void seedsAccountSubtypes() {
+		var marked = owner.queryForList("""
+				SELECT b.name || ' ' || a.code || ' ' || a.subtype
+				  FROM account a JOIN business b ON b.id = a.business_id
+				 WHERE a.subtype IS NOT NULL AND b.name IN ('Demo Company', 'Second Company')
+				 ORDER BY b.name, a.code""", String.class);
+
+		assertThat(marked).containsExactly("Demo Company 1000 CASH", "Demo Company 3100 DRAWS",
+				"Second Company 1000 CASH");
+	}
+
+	@Test
+	void seedsDrawsInEarlierFiscalYears() {
+		// Owner draws before FY2026 (V9_2: 1500 + 2500 + 2000) close into Retained Earnings: 14367.95 - 6000.00.
+		BigDecimal draws = owner.queryForObject("""
+				SELECT sum(l.debit) - sum(l.credit)
+				  FROM journal_line l
+				  JOIN journal_entry e ON e.id = l.entry_id
+				  JOIN account a ON a.id = l.account_id
+				 WHERE a.subtype = 'DRAWS' AND e.entry_date < DATE '2026-01-01'
+				   AND a.business_id = (SELECT id FROM business WHERE name = 'Demo Company')""", BigDecimal.class);
+		assertThat(draws).isEqualByComparingTo("6000.00");
 	}
 
 	private BigDecimal priorIncome(String business, String fiscalYearStart) {

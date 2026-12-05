@@ -135,6 +135,12 @@ export function AccountsPage() {
                         <Link to={`/b/${business.id}/accounts/${a.id}`} className="font-medium hover:underline">
                           {a.name}
                         </Link>
+                        {a.subtype && (
+                          <>
+                            {' '}
+                            <Badge tone="teal">{a.subtype === 'CASH' ? 'Cash' : 'Draws'}</Badge>
+                          </>
+                        )}
                         {!a.active && (
                           <>
                             {' '}

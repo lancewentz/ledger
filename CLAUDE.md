@@ -64,8 +64,8 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   the first system admin at startup when none exists.
 - Hibernate `ddl-auto: validate`: the schema comes only from Flyway migrations in
   `backend/src/main/resources/db/migration`. Never edit a committed migration.
-- Seed data lives in `db/seed` (V5, V6_1, V7_1, V9_1, V9_2) and loads only under the `dev` profile (`application-dev.yml`
-  adds that Flyway location). The next schema migration is V10; never reuse V5. A dev seed that depends on schema
+- Seed data lives in `db/seed` (V5, V6_1, V7_1, V9_1, V9_2, V10_1) and loads only under the `dev` profile
+  (`application-dev.yml` adds that Flyway location). The next schema migration is V11; never reuse V5. A dev seed that depends on schema
   migration `V<n>` is named `V<n>_1__...` in `db/seed` (a second one `V<n>_2__...`, DESIGN.md §6.3). The seed sets a lock date on Second Company
   only; never lock Demo Company in the seed, because the end-to-end tests post there with past dates.
 - DB triggers (V4) raise these SQLSTATEs, for mapping in the service/error layer: unbalanced or < 2 lines → `23514`
@@ -97,6 +97,9 @@ Docker must be running for the tests (Testcontainers) and for Compose.
     start plus prior years' income in one query, and `ReportService` folds that into the Retained Earnings row (or a
     computed "Retained earnings" row). `currentNetIncome` is the current fiscal year only. The income statement is
     unchanged (explicit range).
+  - Accounts with subtype `DRAWS` close the same way (in that query's `closes` flag): only this year's draws show, and
+    earlier ones come off retained earnings. In SQL compare `subtype` null-safely (`IS NOT DISTINCT FROM`); a plain
+    `=` makes the flag NULL for ordinary accounts and drops their lines.
   - R11 (no entry dated on or before `locked_through`) is checked in `JournalService` for posts and reversals, and
     again inside the R9 numbering trigger function, which holds the business row lock. Keep it there; a separate
     trigger could fire before the lock.
@@ -161,6 +164,8 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   balances are omitted. `ReportRepository` filters every query by the current business.
 - Money out: `Money.format(amount)` → `"1500.00"` string fields in DTOs.
 - Accounts: a parent must have the same type as its children; `code`/`type` are locked once an account has postings.
+  Optional `subtype` (`account.AccountSubtype`, V10): `CASH` (ASSET only) is what the dashboard sums as cash, `DRAWS`
+  (EQUITY only) closes at year end. Never find an account's role by its name.
 - OpenAPI: springdoc 3.x (`/v3/api-docs`, `/swagger-ui.html`).
 - **Front end (Phase 6).**
   - All HTTP goes through `src/api/client.ts` (`request`, `ApiError` with the Problem Details body and `slug`); one

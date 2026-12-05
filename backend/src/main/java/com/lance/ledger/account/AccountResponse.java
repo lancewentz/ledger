@@ -11,6 +11,7 @@ public record AccountResponse(
 		String code,
 		String name,
 		AccountType type,
+		AccountSubtype subtype,
 		Long parentId,
 		String description,
 		boolean active,

@@ -39,6 +39,10 @@ public class Account {
 	@Column(nullable = false, length = 10)
 	private AccountType type;
 
+	@Enumerated(EnumType.STRING)
+	@Column(length = 10)
+	private AccountSubtype subtype;
+
 	@Column(name = "parent_id")
 	private Long parentId;
 
@@ -60,16 +64,19 @@ public class Account {
 		// for JPA
 	}
 
-	public Account(long businessId, String code, String name, AccountType type, String description, Long parentId) {
+	public Account(long businessId, String code, String name, AccountType type, AccountSubtype subtype,
+			String description, Long parentId) {
 		this.businessId = businessId;
-		update(code, name, type, description, parentId);
+		update(code, name, type, subtype, description, parentId);
 	}
 
 	/** Replaces the editable fields. The service checks the rules (locked code/type, valid parent) first. */
-	void update(String code, String name, AccountType type, String description, Long parentId) {
+	void update(String code, String name, AccountType type, AccountSubtype subtype, String description,
+			Long parentId) {
 		this.code = code;
 		this.name = name;
 		this.type = type;
+		this.subtype = subtype;
 		this.description = description;
 		this.parentId = parentId;
 	}
@@ -100,6 +107,11 @@ public class Account {
 
 	public AccountType getType() {
 		return type;
+	}
+
+	/** Null for an ordinary account. */
+	public AccountSubtype getSubtype() {
+		return subtype;
 	}
 
 	public Long getParentId() {

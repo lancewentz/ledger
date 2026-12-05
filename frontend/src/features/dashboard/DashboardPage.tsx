@@ -10,15 +10,9 @@ import { Decimal, formatMoney, sum } from '../../lib/money'
 import { businessKey } from '../business/queryKeys'
 import { useBusiness } from '../business/useBusiness'
 
-/** Cash means asset accounts whose name says cash, bank, checking or savings. */
-const CASH_NAME = /\b(cash|bank|checking|savings)\b/i
-
+/** Cash means the accounts marked as cash or bank accounts (subtype CASH). */
 export function cashBalance(rows: readonly TrialBalanceRow[]): Decimal {
-  return sum(
-    rows
-      .filter((r) => r.type === 'ASSET' && CASH_NAME.test(r.name))
-      .map((r) => new Decimal(r.debit).minus(r.credit)),
-  )
+  return sum(rows.filter((r) => r.subtype === 'CASH').map((r) => new Decimal(r.debit).minus(r.credit)))
 }
 
 /** `/b/:id`: cash balance, month-to-date revenue and expenses, and the 10 most recent entries (§8.1). */
@@ -56,7 +50,7 @@ export function DashboardPage() {
         <Stat
           wide
           label="Cash"
-          hint="Asset accounts named cash or bank"
+          hint="Accounts marked as cash or bank"
           value={trialBalance.data ? formatMoney(cashBalance(trialBalance.data.accounts)) : undefined}
           error={trialBalance.error}
           to={`/b/${business.id}/reports/balance-sheet`}

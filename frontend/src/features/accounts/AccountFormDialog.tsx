@@ -6,7 +6,7 @@ import { z } from 'zod'
 
 import { isApiError } from '../../api/client'
 import { accountsApi } from '../../api/endpoints'
-import { ACCOUNT_TYPES, type Account, type AccountSummary, type AccountType } from '../../api/types'
+import { ACCOUNT_TYPES, type Account, type AccountSubtype, type AccountSummary, type AccountType } from '../../api/types'
 import { applyFieldErrors, ErrorNotice } from '../../components/errors'
 import { Button, Dialog, Loading, SelectField, TextAreaField, TextField } from '../../components/ui'
 import { accountTypeSingular } from '../../lib/labels'
@@ -23,11 +23,31 @@ const schema = z.object({
     .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "Letters, digits, '.', '_' or '-', starting with a letter or digit."),
   name: z.string().trim().min(1, 'Enter a name.').max(100, 'At most 100 characters.'),
   type: z.enum(ACCOUNT_TYPES as [AccountType, ...AccountType[]]),
+  special: z.boolean(),
   parentId: z.string(),
   description: z.string().max(500, 'At most 500 characters.'),
 })
 type Values = z.infer<typeof schema>
 const FIELDS = ['code', 'name', 'type', 'parentId', 'description'] as const
+
+/** The one subtype each account type can have (§5.1), with the checkbox that sets it. */
+const SUBTYPES: Partial<Record<AccountType, { subtype: AccountSubtype; label: string; hint: string }>> = {
+  ASSET: {
+    subtype: 'CASH',
+    label: 'Cash or bank account',
+    hint: "Counts toward the dashboard's cash balance.",
+  },
+  EQUITY: {
+    subtype: 'DRAWS',
+    label: "Owner's draws or dividends",
+    hint: "Each fiscal year starts at zero: earlier years' draws come off retained earnings.",
+  },
+}
+
+/** The subtype to send: the checkbox only counts for a type that has one. */
+export function subtypeFor(type: AccountType, special: boolean): AccountSubtype | null {
+  return special ? (SUBTYPES[type]?.subtype ?? null) : null
+}
 
 /** Create an account (accountId undefined) or edit one. Code and type are locked once the account has postings. */
 export function AccountFormDialog({
@@ -79,12 +99,14 @@ function AccountForm({
       code: account?.code ?? '',
       name: account?.name ?? '',
       type: account?.type ?? 'ASSET',
+      special: account?.subtype != null,
       parentId: account?.parentId != null ? String(account.parentId) : '',
       description: account?.description ?? '',
     },
   })
   const type = useWatch({ control, name: 'type' })
   const parentId = useWatch({ control, name: 'parentId' })
+  const special = SUBTYPES[type]
   // A parent must have the same type as its child.
   const parents = accounts.filter((a) => a.type === type && a.id !== account?.id)
   useEffect(() => {
@@ -97,6 +119,7 @@ function AccountForm({
         code: v.code.trim(),
         name: v.name.trim(),
         type: v.type,
+        subtype: subtypeFor(v.type, v.special),
         parentId: v.parentId === '' ? null : Number(v.parentId),
         description: v.description.trim() === '' ? null : v.description.trim(),
       }
@@ -141,6 +164,19 @@ function AccountForm({
           </option>
         ))}
       </SelectField>
+      {special && (
+        <div className="flex items-start gap-2 text-sm">
+          <input id="account-special" type="checkbox" className="mt-1" aria-describedby="account-special-hint" {...register('special')} />
+          <div>
+            <label htmlFor="account-special" className="font-medium text-slate-700">
+              {special.label}
+            </label>
+            <p id="account-special-hint" className="text-xs text-slate-500">
+              {special.hint}
+            </p>
+          </div>
+        </div>
+      )}
       <SelectField label="Parent account (optional)" error={formState.errors.parentId?.message} {...register('parentId')}>
         <option value="">None</option>
         {parents.map((p) => (

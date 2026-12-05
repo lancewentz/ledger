@@ -27,8 +27,9 @@ import com.lance.ledger.report.ReportRepository.YearSplitTotals;
  * zero balance (or, on the income statement, no net activity) are left out.
  * <p>
  * Year end is computed, never posted (§5.5): the trial balance and balance sheet split the books at the start of the
- * fiscal year containing {@code asOf}. Revenue and expense show the current fiscal year only; prior years' income is
- * added to the Retained Earnings account, or shown on a computed "Retained earnings" line when the business has none.
+ * fiscal year containing {@code asOf}. Revenue, expense and draws (subtype DRAWS) show the current fiscal year only;
+ * prior years' income less their draws is added to the Retained Earnings account, or shown on a computed
+ * "Retained earnings" line when the business has none.
  */
 @Service
 @Transactional(readOnly = true)
@@ -97,7 +98,7 @@ public class ReportService {
 			var credit = net.signum() < 0 ? net.negate() : ZERO;
 			totalDebits = totalDebits.add(debit);
 			totalCredits = totalCredits.add(credit);
-			rows.add(new TrialBalanceRow(t.accountId(), t.code(), t.name(), t.type(), Money.format(debit),
+			rows.add(new TrialBalanceRow(t.accountId(), t.code(), t.name(), t.type(), t.subtype(), Money.format(debit),
 					Money.format(credit)));
 		}
 		return new TrialBalance(date, now(), rows, Money.format(totalDebits), Money.format(totalCredits),
@@ -135,13 +136,13 @@ public class ReportService {
 	}
 
 	/**
-	 * Totals as of {@code asOf} after the computed year-end close: revenue and expense rows cover the current fiscal
-	 * year only, and prior years' income is credited to the Retained Earnings row. That row is the business's Retained
+	 * Totals as of {@code asOf} after the computed year-end close: revenue, expense and draws rows cover the current
+	 * fiscal year only, and prior years' income less draws is credited to the Retained Earnings row. That row is the business's Retained
 	 * Earnings account (added in code order if it has no postings yet) or, without one, a computed row placed after the
 	 * balance-sheet accounts. The overall totals don't change.
 	 *
 	 * @param totals the rows, ordered by code
-	 * @param retainedEarnings the Retained Earnings line's balance, prior years' income included
+	 * @param retainedEarnings the Retained Earnings line's balance, prior years' income and draws included
 	 */
 	private record ClosedBooks(List<AccountTotals> totals, BigDecimal retainedEarnings) {
 	}
@@ -149,7 +150,7 @@ public class ReportService {
 	private ClosedBooks closeEarlierYears(LocalDate asOf) {
 		YearEndSettings yearEnd = settings.yearEnd(currentBusiness.id());
 		YearSplitTotals split = reports.totalsSplitAt(yearEnd.fiscalYearOf(asOf).start(), asOf);
-		var prior = split.priorYearsIncome();
+		var prior = split.priorYearsClosed();
 		var totals = new ArrayList<>(split.accounts());
 		var accountId = yearEnd.retainedEarningsAccountId();
 
@@ -161,7 +162,8 @@ public class ReportService {
 						at = i + 1;
 					}
 				}
-				totals.add(at, new AccountTotals(null, null, RETAINED_EARNINGS_LINE, AccountType.EQUITY, ZERO, prior));
+				totals.add(at,
+						new AccountTotals(null, null, RETAINED_EARNINGS_LINE, AccountType.EQUITY, null, ZERO, prior));
 			}
 			return new ClosedBooks(totals, prior);
 		}
@@ -169,7 +171,7 @@ public class ReportService {
 		for (int i = 0; i < totals.size(); i++) {
 			var t = totals.get(i);
 			if (accountId.equals(t.accountId())) {
-				var closed = new AccountTotals(t.accountId(), t.code(), t.name(), t.type(), t.debits(),
+				var closed = new AccountTotals(t.accountId(), t.code(), t.name(), t.type(), t.subtype(), t.debits(),
 						t.credits().add(prior));
 				totals.set(i, closed);
 				return new ClosedBooks(totals, closed.balance());
@@ -181,8 +183,8 @@ public class ReportService {
 		}
 		var account = accounts.findByIdAndBusinessId(accountId, currentBusiness.id())
 			.orElseThrow(() -> new IllegalStateException("Retained Earnings account " + accountId + " not found"));
-		var row = new AccountTotals(account.getId(), account.getCode(), account.getName(), account.getType(), ZERO,
-				prior);
+		var row = new AccountTotals(account.getId(), account.getCode(), account.getName(), account.getType(),
+				account.getSubtype(), ZERO, prior);
 		int at = 0;
 		while (at < totals.size() && totals.get(at).code() != null
 				&& totals.get(at).code().compareTo(account.getCode()) < 0) {

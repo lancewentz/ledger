@@ -1,6 +1,7 @@
 package com.lance.ledger.account;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -22,6 +23,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
@@ -230,6 +232,56 @@ class AccountApiTests {
 	}
 
 	@Test
+	void subtypeIsOptionalAndMustFitTheType() throws Exception {
+		mvc.perform(post(accounts).contentType(MediaType.APPLICATION_JSON)
+				.content(withSubtype(body(prefix + "-1000", "Operating account", "ASSET", null, null), "CASH")))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.subtype").value("CASH"));
+		long draws = create(prefix + "-3100", "Owner's Draws", "EQUITY", null);
+		mvc.perform(get(accounts + "/" + draws)).andExpect(jsonPath("$.subtype").doesNotExist());
+
+		putAccount(draws, withSubtype(body(prefix + "-3100", "Owner's Draws", "EQUITY", null, null), "CASH"))
+			.andExpect(status().isUnprocessableContent())
+			.andExpect(jsonPath("$.type").value(PROBLEMS + "invalid-subtype"));
+		putAccount(draws, withSubtype(body(prefix + "-3100", "Owner's Draws", "EQUITY", null, null), "DRAWS"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.subtype").value("DRAWS"));
+		mvc.perform(get(accounts).param("q", prefix + "-3100"))
+			.andExpect(jsonPath("$.content[0].subtype").value("DRAWS"));
+
+		// PUT replaces every field: leaving the subtype out clears it.
+		putAccount(draws, body(prefix + "-3100", "Owner's Draws", "EQUITY", null, null))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.subtype").doesNotExist());
+		putAccount(draws, withSubtype(body(prefix + "-3100", "Owner's Draws", "EQUITY", null, null), "SAVINGS"))
+			.andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void subtypeCanChangeOnceTheAccountHasPostingsButStillFitsTheType() throws Exception {
+		long cash = create(prefix + "-1000", "Till", "ASSET", null);
+		long revenue = create(prefix + "-4000", "Sales", "REVENUE", null);
+		postEntry(cash, revenue, "10.00");
+
+		putAccount(cash, withSubtype(body(prefix + "-1000", "Till", "ASSET", null, null), "CASH"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.subtype").value("CASH"));
+		putAccount(revenue, withSubtype(body(prefix + "-4000", "Sales", "REVENUE", null, null), "DRAWS"))
+			.andExpect(status().isUnprocessableContent())
+			.andExpect(jsonPath("$.type").value(PROBLEMS + "invalid-subtype"));
+	}
+
+	@Test
+	void theDatabaseRejectsASubtypeThatDoesNotFitTheType() throws Exception {
+		long sales = create(prefix + "-4000", "Sales", "REVENUE", null);
+
+		assertThatThrownBy(() -> tx.executeWithoutResult(
+				s -> jdbc.update("UPDATE account SET subtype = 'CASH' WHERE id = ? AND business_id = ?", sales, business)))
+			.isInstanceOf(DataIntegrityViolationException.class)
+			.hasMessageContaining("account_subtype_matches_type");
+	}
+
+	@Test
 	void updateToAnotherAccountsCodeReturns409() throws Exception {
 		create(prefix + "-1", "Cash", "ASSET", null);
 		long other = create(prefix + "-2", "Bank", "ASSET", null);
@@ -368,6 +420,11 @@ class AccountApiTests {
 		return """
 				{"code": %s, "name": %s, "type": %s, "description": %s, "parentId": %s}
 				""".formatted(json(code), json(name), json(type), json(description), parentId);
+	}
+
+	/** {@link #body} with a {@code subtype} field added. */
+	private static String withSubtype(String body, String subtype) {
+		return body.replaceFirst("\\{", "{\"subtype\": " + json(subtype) + ", ");
 	}
 
 	private static String json(String s) {

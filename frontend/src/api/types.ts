@@ -7,6 +7,8 @@ export type Instant = string
 
 export type AccountType = 'ASSET' | 'LIABILITY' | 'EQUITY' | 'REVENUE' | 'EXPENSE'
 export const ACCOUNT_TYPES: readonly AccountType[] = ['ASSET', 'LIABILITY', 'EQUITY', 'REVENUE', 'EXPENSE']
+/** An optional marker the reports rely on: CASH only on assets, DRAWS only on equity (§5.1). */
+export type AccountSubtype = 'CASH' | 'DRAWS'
 
 export type BusinessStatus = 'ACTIVE' | 'SUSPENDED'
 export type MembershipRole = 'BUSINESS_ADMIN' | 'USER'
@@ -58,6 +60,7 @@ export interface AccountSummary {
   code: string
   name: string
   type: AccountType
+  subtype: AccountSubtype | null
   parentId: number | null
   description: string | null
   active: boolean
@@ -74,6 +77,7 @@ export interface AccountRequest {
   code: string
   name: string
   type: AccountType
+  subtype: AccountSubtype | null
   description: string | null
   parentId: number | null
 }
@@ -164,6 +168,7 @@ export interface TrialBalanceRow {
   code: string | null
   name: string
   type: AccountType
+  subtype: AccountSubtype | null
   debit: Money
   credit: Money
 }

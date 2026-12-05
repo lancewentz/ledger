@@ -1,6 +1,8 @@
 package com.lance.ledger.report;
 
 import java.math.BigDecimal;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -8,6 +10,7 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import com.lance.ledger.account.AccountSubtype;
 import com.lance.ledger.account.AccountType;
 import com.lance.ledger.business.CurrentBusiness;
 
@@ -23,8 +26,8 @@ class ReportRepository {
 	 * Posted totals for one account over a date range. Balances follow from {@link AccountType#balance}. The computed
 	 * "Retained earnings" row has no account, so its {@code accountId} and {@code code} are null.
 	 */
-	record AccountTotals(Long accountId, String code, String name, AccountType type, BigDecimal debits,
-			BigDecimal credits) {
+	record AccountTotals(Long accountId, String code, String name, AccountType type, AccountSubtype subtype,
+			BigDecimal debits, BigDecimal credits) {
 
 		BigDecimal balance() {
 			return type.balance(debits, credits);
@@ -33,10 +36,10 @@ class ReportRepository {
 
 	/**
 	 * Totals as of a date with the year split at the fiscal year start (DESIGN.md §5.5): balance-sheet accounts cover
-	 * all time, revenue and expense accounts only the current fiscal year, and {@code priorYearsIncome} is revenue minus
-	 * expense dated before the fiscal year.
+	 * all time; revenue, expense and draws accounts only the current fiscal year. {@code priorYearsClosed} is what the
+	 * earlier years close into retained earnings: revenue minus expense minus draws, dated before the fiscal year.
 	 */
-	record YearSplitTotals(List<AccountTotals> accounts, BigDecimal priorYearsIncome) {
+	record YearSplitTotals(List<AccountTotals> accounts, BigDecimal priorYearsClosed) {
 	}
 
 	/** One posted line on an account, with its entry header. */
@@ -56,7 +59,7 @@ class ReportRepository {
 	List<AccountTotals> totalsByAccount(LocalDate from, LocalDate to) {
 		var params = new MapSqlParameterSource("businessId", currentBusiness.id());
 		var sql = """
-				SELECT a.id, a.code, a.name, a.type, SUM(l.debit) AS debits, SUM(l.credit) AS credits
+				SELECT a.id, a.code, a.name, a.type, a.subtype, SUM(l.debit) AS debits, SUM(l.credit) AS credits
 				  FROM journal_line l
 				  JOIN journal_entry e ON e.id = l.entry_id AND e.business_id = l.business_id
 				  JOIN account a ON a.id = l.account_id AND a.business_id = l.business_id
@@ -65,37 +68,35 @@ class ReportRepository {
 				 GROUP BY a.id
 				 ORDER BY a.code
 				""";
-		return jdbc.query(sql, params, (rs, n) -> new AccountTotals(rs.getLong("id"), rs.getString("code"),
-				rs.getString("name"), AccountType.valueOf(rs.getString("type")), rs.getBigDecimal("debits"),
-				rs.getBigDecimal("credits")));
+		return jdbc.query(sql, params, (rs, n) -> totals(rs));
 	}
 
 	/**
-	 * One query, so one snapshot: the accounts' totals through {@code asOf}, with revenue and expense lines dated before
-	 * {@code fiscalYearStart} taken out and summed into prior years' income. An account whose lines are all prior-year
-	 * income comes back with zero totals.
+	 * One query, so one snapshot: the accounts' totals through {@code asOf}, with revenue, expense and draws lines dated
+	 * before {@code fiscalYearStart} taken out and summed (credits − debits) into what prior years close. An account
+	 * whose lines are all closed comes back with zero totals.
 	 */
 	YearSplitTotals totalsSplitAt(LocalDate fiscalYearStart, LocalDate asOf) {
 		var params = new MapSqlParameterSource("businessId", currentBusiness.id()).addValue("fyStart", fiscalYearStart)
 			.addValue("asOf", asOf);
 		var prior = new BigDecimal[] { new BigDecimal("0.00") };
 		var accounts = jdbc.query("""
-				SELECT a.id, a.code, a.name, a.type,
+				SELECT a.id, a.code, a.name, a.type, a.subtype,
 				       COALESCE(SUM(l.debit)  FILTER (WHERE NOT x.closes OR e.entry_date >= :fyStart), 0.00) AS debits,
 				       COALESCE(SUM(l.credit) FILTER (WHERE NOT x.closes OR e.entry_date >= :fyStart), 0.00) AS credits,
 				       COALESCE(SUM(l.credit - l.debit) FILTER (WHERE x.closes AND e.entry_date < :fyStart), 0.00)
-				           AS prior_income
+				           AS prior_closed
 				  FROM journal_line l
 				  JOIN journal_entry e ON e.id = l.entry_id AND e.business_id = l.business_id
 				  JOIN account a ON a.id = l.account_id AND a.business_id = l.business_id
-				 CROSS JOIN LATERAL (SELECT a.type IN ('REVENUE', 'EXPENSE') AS closes) x
+				 CROSS JOIN LATERAL (SELECT a.type IN ('REVENUE', 'EXPENSE')
+				                            OR a.subtype IS NOT DISTINCT FROM 'DRAWS' AS closes) x
 				 WHERE l.business_id = :businessId AND e.entry_date <= :asOf
 				 GROUP BY a.id
 				 ORDER BY a.code
 				""", params, (rs, n) -> {
-			prior[0] = prior[0].add(rs.getBigDecimal("prior_income"));
-			return new AccountTotals(rs.getLong("id"), rs.getString("code"), rs.getString("name"),
-					AccountType.valueOf(rs.getString("type")), rs.getBigDecimal("debits"), rs.getBigDecimal("credits"));
+			prior[0] = prior[0].add(rs.getBigDecimal("prior_closed"));
+			return totals(rs);
 		});
 		return new YearSplitTotals(accounts, prior[0]);
 	}
@@ -127,6 +128,13 @@ class ReportRepository {
 		return jdbc.query(sql, params, (rs, n) -> new LedgerRow(rs.getLong("entry_id"), rs.getLong("entry_number"),
 				rs.getObject("entry_date", LocalDate.class), rs.getString("description"), rs.getString("reference"),
 				rs.getInt("line_number"), rs.getBigDecimal("debit"), rs.getBigDecimal("credit"), rs.getString("memo")));
+	}
+
+	private static AccountTotals totals(ResultSet rs) throws SQLException {
+		var subtype = rs.getString("subtype");
+		return new AccountTotals(rs.getLong("id"), rs.getString("code"), rs.getString("name"),
+				AccountType.valueOf(rs.getString("type")), subtype == null ? null : AccountSubtype.valueOf(subtype),
+				rs.getBigDecimal("debits"), rs.getBigDecimal("credits"));
 	}
 
 	private static String dateRange(LocalDate from, LocalDate to, MapSqlParameterSource params) {

@@ -347,12 +347,13 @@ class ReportServiceTests {
 
 	// --- helpers -----------------------------------------------------------------------------------------------------
 
-	private void split(LocalDate fyStart, LocalDate asOf, List<AccountTotals> totals, String priorYearsIncome) {
-		when(reports.totalsSplitAt(fyStart, asOf)).thenReturn(new YearSplitTotals(totals, new BigDecimal(priorYearsIncome)));
+	private void split(LocalDate fyStart, LocalDate asOf, List<AccountTotals> totals, String priorYearsClosed) {
+		when(reports.totalsSplitAt(fyStart, asOf)).thenReturn(new YearSplitTotals(totals, new BigDecimal(priorYearsClosed)));
 	}
 
 	private static AccountTotals totals(long id, String code, AccountType type, String debits, String credits) {
-		return new AccountTotals(id, code, "Account " + code, type, new BigDecimal(debits), new BigDecimal(credits));
+		return new AccountTotals(id, code, "Account " + code, type, null, new BigDecimal(debits),
+				new BigDecimal(credits));
 	}
 
 	private static LedgerRow row(long entry, String debit, String credit) {

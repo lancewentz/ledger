@@ -159,6 +159,14 @@ Packages are organized **by feature** (account, journal, report), not by layer. 
 
 An account's **balance** is `sum(debits) − sum(credits)` for debit-normal accounts, and `sum(credits) − sum(debits)` for credit-normal accounts. Reports show balances as positive numbers in their normal direction.
 
+**Subtypes** *(added later)*. An account can carry one optional subtype, which the reports use instead of guessing
+from names. Each fits one type only; it can be set or cleared at any time, postings or not.
+
+| Subtype | Type | Effect |
+|---|---|---|
+| `CASH` | ASSET | Cash and bank accounts. The dashboard's cash balance is their sum. |
+| `DRAWS` | EQUITY | Owner's draws or dividends. Closed into retained earnings at each fiscal year end, like income (§5.5). |
+
 ### 5.2 Posting Rules (invariants)
 
 These rules must **never** be violated. Enforce each one in the service layer **and** in the database where noted.
@@ -259,6 +267,10 @@ the reports split equity at `fyStart(asOf)`:
 - **Prior years' income** = revenue − expense dated before `fyStart(asOf)`. It is added to the Retained Earnings
   account's own balance and shown on that account's line. With no Retained Earnings account set, it is shown on a
   computed line named "Retained earnings".
+- **Draws** *(added later)*: accounts with subtype `DRAWS` close the same way. They show only the draws dated from
+  `fyStart(asOf)`, and earlier draws are subtracted from the retained earnings above. So retained earnings = prior
+  years' income − prior years' draws (+ anything posted to the account directly), and owner's capital is never
+  touched. Unmarked, a draws account is an ordinary equity account that keeps every year's draws.
 - **Current year net income** = revenue − expense dated from `fyStart(asOf)` through `asOf`, shown on a computed line.
 - Totals are unchanged by the split, so the balance sheet and trial balance balance exactly as before.
 - Changing the year-end month or the Retained Earnings account changes how **all** reports, including past dates,
@@ -382,6 +394,8 @@ Plus one demo user (`demo` / `demo1234`) and about 10 sample journal entries so 
 - `V9_2` *(added later)* gives Demo Company three more past fiscal years of entries (FY2023, FY2024 and more of
   FY2025), so the reports and the computed year-end close show several prior years. A second seed after the same
   schema migration takes the next suffix (`V<n>_2`).
+- `V10_1` *(added later, §6.6)* marks Demo Company's Owner's Draws (3100) as `DRAWS`. V10 itself already marks both
+  businesses' Cash accounts as `CASH`.
 
 ### 6.4 Businesses, Users and Isolation (V6–V8) *(new in v1.1)*
 
@@ -572,6 +586,15 @@ fiscal year, so the demo shows prior-year income in retained earnings.
   would reject them afterwards. No lock date is set for Demo Company: the end-to-end tests post there with past
   dates.
 
+### 6.6 Account Subtypes (V10) *(added later)*
+
+- `account.subtype VARCHAR(10)`, nullable, with `CHECK` constraint `account_subtype_matches_type`: `CASH` only on
+  ASSET, `DRAWS` only on EQUITY (§5.1). The service checks it first and answers 422 `invalid-subtype`.
+- V10 marks existing asset accounts named cash, bank, checking or savings as `CASH`, so the dashboard shows the same
+  figure as before the upgrade. It marks nothing as `DRAWS`: that changes how reports split equity, so a person
+  decides it.
+- The year-end split (§5.5) treats a `DRAWS` account like revenue and expense in the same single query.
+
 ---
 
 ## 7. REST API
@@ -617,7 +640,7 @@ All paths below are under `/businesses/{businessId}`.
 | GET | `/accounts` | List. Filters: `type`, `active`, `q` (search code/name) |
 | GET | `/accounts/{id}` | Single account including current balance |
 | POST | `/accounts` | Create |
-| PUT | `/accounts/{id}` | Update name, description, parent. `code` and `type` are locked once the account has postings |
+| PUT | `/accounts/{id}` | Update name, description, parent, subtype. `code` and `type` are locked once the account has postings. Full replace: a missing `subtype` clears it. A subtype that doesn't fit the type → 422 `invalid-subtype` |
 | POST | `/accounts/{id}/deactivate` | Deactivate |
 | POST | `/accounts/{id}/activate` | Reactivate |
 | GET | `/accounts/{id}/ledger` | General ledger: `?from=&to=` → opening balance, lines with running balance, closing balance. Missing `from` means from the beginning, missing `to` means today (returned in `to`) |
@@ -627,8 +650,10 @@ There is no DELETE (R7).
 **Example: create account**
 ```json
 POST /api/v1/businesses/7/accounts
-{ "code": "5400", "name": "Advertising Expense", "type": "EXPENSE", "description": null, "parentId": null }
+{ "code": "5400", "name": "Advertising Expense", "type": "EXPENSE", "subtype": null, "description": null, "parentId": null }
 ```
+
+Accounts (list and single) and trial balance rows include `subtype` (`CASH`, `DRAWS` or null, §5.1).
 
 ### 7.3 Journal Entries
 
@@ -728,7 +753,7 @@ All paths below are under `/admin` and need a system admin (else 403). None of t
 | 403 | Authenticated but not allowed: business suspended (A2), user calling a business-admin endpoint, non-system-admin calling `/admin` |
 | 404 | Resource not found, **or** a business the caller is not an active member of (A1). A system admin calling a business data endpoint also gets 404 |
 | 409 | Conflict: duplicate account code, entry already reversed, already a member, last business admin (A4), last system admin (A5) |
-| 422 | Business-rule violation (R1–R6, R10, R11 `period-locked`, R12 `date-too-far-ahead` with `latestDate`), invalid or expired email token, invalid year-end settings (`retained-earnings-not-equity`, `lock-date-in-future`) |
+| 422 | Business-rule violation (R1–R6, R10, R11 `period-locked`, R12 `date-too-far-ahead` with `latestDate`), invalid or expired email token, invalid year-end settings (`retained-earnings-not-equity`, `lock-date-in-future`), `invalid-subtype` |
 
 ---
 
@@ -781,8 +806,10 @@ All paths below are under `/admin` and need a system admin (else 403). None of t
   - `Referrer-Policy: no-referrer` is sent for every page (nginx header, dev-server header and a `<meta>` tag), not
     only `/activate` and `/reset-password`.
   - DTO types are written by hand in `frontend/src/api/types.ts`, not generated from the OpenAPI spec.
-  - The dashboard's "cash" is the sum of asset accounts whose name contains cash, bank, checking or savings (the
-    schema has no cash flag). Balances on the accounts page come from today's trial balance (one request).
+  - The dashboard's "cash" is the sum of the accounts with subtype `CASH` *(until V10: asset accounts whose name
+    contained cash, bank, checking or savings)*. The account form shows a checkbox for the subtype that fits the
+    chosen type, and the chart of accounts shows a badge. Balances on the accounts page come from today's trial
+    balance (one request).
   - In Docker, nginx serves the built app and proxies `/api/` to the back end, and in development Vite's dev server
     does the same, so the API needs no CORS.
 

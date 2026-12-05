@@ -64,8 +64,10 @@ export const dashboardApi = {
       asOf: '2026-11-20',
       generatedAt: '2026-11-20T10:00:00Z',
       accounts: [
-        { accountId: 1, code: '1000', name: 'Cash', type: 'ASSET', debit: '12500.00', credit: '0.00' },
-        { accountId: 9, code: '3000', name: "Owner's Capital", type: 'EQUITY', debit: '0.00', credit: '12500.00' },
+        { accountId: 1, code: '1000', name: 'Cash', type: 'ASSET', subtype: 'CASH', debit: '12000.00', credit: '0.00' },
+        // Named like a bank but not marked as cash, so the dashboard leaves it out.
+        { accountId: 2, code: '1050', name: 'Bank deposit (escrow)', type: 'ASSET', subtype: null, debit: '500.00', credit: '0.00' },
+        { accountId: 9, code: '3000', name: "Owner's Capital", type: 'EQUITY', subtype: null, debit: '0.00', credit: '12500.00' },
       ],
       totalDebits: '12500.00',
       totalCredits: '12500.00',

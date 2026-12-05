@@ -6,12 +6,13 @@ public record AccountSummary(
 		String code,
 		String name,
 		AccountType type,
+		AccountSubtype subtype,
 		Long parentId,
 		String description,
 		boolean active) {
 
 	static AccountSummary from(Account a) {
-		return new AccountSummary(a.getId(), a.getCode(), a.getName(), a.getType(), a.getParentId(),
+		return new AccountSummary(a.getId(), a.getCode(), a.getName(), a.getType(), a.getSubtype(), a.getParentId(),
 				a.getDescription(), a.isActive());
 	}
 
