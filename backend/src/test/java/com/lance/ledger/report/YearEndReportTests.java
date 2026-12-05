@@ -37,13 +37,13 @@ import com.lance.ledger.journal.JournalService;
  * <p>
  * The books (all in one business):
  * <pre>
- *   2030-08-01  owner invests 10,000      FY2031 (June)   FY2030 (December)
- *   2030-09-01  sales 4,000               FY2031          FY2030
- *   2031-03-01  rent 1,000                FY2031          FY2031
- *   2031-07-15  sales 2,500               FY2032          FY2031
- *   2031-08-01  rent 700                  FY2032          FY2031
- *   2032-02-01  300 straight to RE        FY2032          FY2032
- *   2032-09-01  sales 1,000               FY2033          FY2032
+ *   2020-08-01  owner invests 10,000      FY2031 (June)   FY2030 (December)
+ *   2020-09-01  sales 4,000               FY2031          FY2030
+ *   2021-03-01  rent 1,000                FY2031          FY2031
+ *   2021-07-15  sales 2,500               FY2032          FY2031
+ *   2021-08-01  rent 700                  FY2032          FY2031
+ *   2022-02-01  300 straight to RE        FY2032          FY2032
+ *   2022-09-01  sales 1,000               FY2033          FY2032
  * </pre>
  */
 @Import(TestcontainersConfiguration.class)
@@ -88,13 +88,13 @@ class YearEndReportTests {
 		sales = account("4000", AccountType.REVENUE);
 		rent = account("5000", AccountType.EXPENSE);
 
-		post("2030-08-01", cash, capital, "10000.00");
-		post("2030-09-01", cash, sales, "4000.00");
-		post("2031-03-01", rent, cash, "1000.00");
-		post("2031-07-15", cash, sales, "2500.00");
-		post("2031-08-01", rent, cash, "700.00");
-		post("2032-02-01", cash, retained, "300.00");
-		post("2032-09-01", cash, sales, "1000.00");
+		post("2020-08-01", cash, capital, "10000.00");
+		post("2020-09-01", cash, sales, "4000.00");
+		post("2021-03-01", rent, cash, "1000.00");
+		post("2021-07-15", cash, sales, "2500.00");
+		post("2021-08-01", rent, cash, "700.00");
+		post("2022-02-01", cash, retained, "300.00");
+		post("2022-09-01", cash, sales, "1000.00");
 	}
 
 	@AfterEach
@@ -108,15 +108,15 @@ class YearEndReportTests {
 		settings(6, retained);
 
 		// End of FY2031: nothing earlier, all of FY2031's income (4000 - 1000) is current.
-		expect("2031-06-30", "0.00", "3000.00", "4000.00");
+		expect("2021-06-30", "0.00", "3000.00", "4000.00");
 		// First day of FY2032: FY2031's income moves into retained earnings.
-		expect("2031-07-01", "3000.00", "0.00", "0.00");
+		expect("2021-07-01", "3000.00", "0.00", "0.00");
 		// End of FY2032: the direct posting of 300 adds to it; FY2032 earned 2500 - 700.
-		expect("2032-06-30", "3300.00", "1800.00", "2500.00");
+		expect("2022-06-30", "3300.00", "1800.00", "2500.00");
 		// FY2033: both earlier years are retained.
-		expect("2032-12-31", "5100.00", "1000.00", "1000.00");
+		expect("2022-12-31", "5100.00", "1000.00", "1000.00");
 
-		var bs = reports.balanceSheet(LocalDate.parse("2032-12-31"));
+		var bs = reports.balanceSheet(LocalDate.parse("2022-12-31"));
 		assertThat(bs.equity().lines()).extracting(ReportLine::accountId, ReportLine::name, ReportLine::amount)
 			.containsExactly(tuple(capital, "Account " + prefix + "-3000", "10000.00"),
 					tuple(retained, "Account " + prefix + "-3900", "5100.00"),
@@ -127,17 +127,17 @@ class YearEndReportTests {
 	void juneYearEndWithoutARetainedEarningsAccount() {
 		settings(6, null);
 
-		expect("2031-07-01", "3000.00", "0.00", "0.00");
-		expect("2032-12-31", "4800.00", "1000.00", "1000.00");
+		expect("2021-07-01", "3000.00", "0.00", "0.00");
+		expect("2022-12-31", "4800.00", "1000.00", "1000.00");
 
 		// The 3900 account is an ordinary equity account now, beside a computed line for earlier years' income.
-		var bs = reports.balanceSheet(LocalDate.parse("2032-12-31"));
+		var bs = reports.balanceSheet(LocalDate.parse("2022-12-31"));
 		assertThat(bs.equity().lines()).extracting(ReportLine::name, ReportLine::amount).containsExactly(
 				tuple("Account " + prefix + "-3000", "10000.00"),
 				tuple("Account " + prefix + "-3900", "300.00"),
 				tuple(ReportService.RETAINED_EARNINGS_LINE, "4800.00"),
 				tuple(ReportService.NET_INCOME_LINE, "1000.00"));
-		var tb = reports.trialBalance(LocalDate.parse("2032-12-31"));
+		var tb = reports.trialBalance(LocalDate.parse("2022-12-31"));
 		assertThat(tb.accounts()).filteredOn(r -> r.accountId() == null).singleElement()
 			.extracting(TrialBalanceRow::name, TrialBalanceRow::credit)
 			.containsExactly(ReportService.RETAINED_EARNINGS_LINE, "4800.00");
@@ -148,17 +148,17 @@ class YearEndReportTests {
 		settings(12, retained);
 
 		// FY2030 earned 4000; FY2031 earned -1000 + 2500 - 700.
-		expect("2030-12-31", "0.00", "4000.00", "4000.00");
-		expect("2031-12-31", "4000.00", "800.00", "2500.00");
-		expect("2032-12-31", "5100.00", "1000.00", "1000.00");
+		expect("2020-12-31", "0.00", "4000.00", "4000.00");
+		expect("2021-12-31", "4000.00", "800.00", "2500.00");
+		expect("2022-12-31", "5100.00", "1000.00", "1000.00");
 	}
 
 	@Test
 	void changingTheYearEndMonthResplitsPastReportsButNotTheirTotals() {
 		settings(12, retained);
-		var december = reports.balanceSheet(LocalDate.parse("2031-12-31"));
+		var december = reports.balanceSheet(LocalDate.parse("2021-12-31"));
 		settings(6, retained);
-		var june = reports.balanceSheet(LocalDate.parse("2031-12-31"));
+		var june = reports.balanceSheet(LocalDate.parse("2021-12-31"));
 
 		assertThat(december.retainedEarnings()).isEqualTo("4000.00");
 		assertThat(june.retainedEarnings()).isEqualTo("3000.00");
@@ -173,13 +173,13 @@ class YearEndReportTests {
 		MockMvc mvc = TestAuth.mvcAs(context, admin);
 		var reportsPath = TestBusinesses.path(business) + "/reports";
 
-		mvc.perform(get(reportsPath + "/balance-sheet").param("asOf", "2032-06-30"))
+		mvc.perform(get(reportsPath + "/balance-sheet").param("asOf", "2022-06-30"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.retainedEarnings").value("3300.00"))
 			.andExpect(jsonPath("$.currentNetIncome").value("1800.00"))
 			.andExpect(jsonPath("$.equity.lines[-1:].name").value(ReportService.NET_INCOME_LINE))
 			.andExpect(jsonPath("$.balanced").value(true));
-		mvc.perform(get(reportsPath + "/trial-balance").param("asOf", "2032-06-30"))
+		mvc.perform(get(reportsPath + "/trial-balance").param("asOf", "2022-06-30"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.accounts[?(@.accountId == %d)].credit".formatted(retained)).value("3300.00"))
 			.andExpect(jsonPath("$.accounts[?(@.accountId == %d)].credit".formatted(sales)).value("2500.00"))

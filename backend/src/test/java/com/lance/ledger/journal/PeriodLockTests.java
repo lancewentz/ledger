@@ -34,7 +34,7 @@ import com.lance.ledger.auth.TestAuth;
 import com.lance.ledger.business.TestBusinesses;
 
 /**
- * R11, the lock date (DESIGN.md §5.5, §6.5, Phase 9): postings and reversals dated on or before it are rejected by the
+ * R11, the lock date (DESIGN.md §5.5, §6.5, Phase 9), and R12, the latest entry date: postings and reversals dated on or before it are rejected by the
  * service (422 {@code period-locked}) and by the numbering trigger, even for the table owner; and a posting and a
  * lock-date change in one business are serialized.
  */
@@ -80,6 +80,18 @@ class PeriodLockTests {
 			.andExpect(jsonPath("$.lockedThrough").value(LOCKED_THROUGH.toString()));
 		postEntry(mvc, LOCKED_THROUGH.minusYears(3)).andExpect(status().isUnprocessableContent());
 		postEntry(mvc, LOCKED_THROUGH.plusDays(1)).andExpect(status().isCreated());
+	}
+
+	@Test
+	void r12PostingAfterTheEndOfNextFiscalYearIs422() throws Exception {
+		// December year end (the default): the limit is 31 December of next year.
+		var latest = LocalDate.of(LocalDate.now().getYear() + 1, 12, 31);
+
+		postEntry(mvc, latest.plusDays(1))
+			.andExpect(status().isUnprocessableContent())
+			.andExpect(jsonPath("$.type").value(PROBLEMS + "date-too-far-ahead"))
+			.andExpect(jsonPath("$.latestDate").value(latest.toString()));
+		postEntry(mvc, latest).andExpect(status().isCreated());
 	}
 
 	@Test

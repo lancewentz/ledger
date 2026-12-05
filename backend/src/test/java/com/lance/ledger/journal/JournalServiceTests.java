@@ -27,6 +27,7 @@ import com.lance.ledger.business.SettingsService;
 import com.lance.ledger.business.YearEndSettings;
 import com.lance.ledger.common.ApiException;
 import com.lance.ledger.common.BadRequestException;
+import com.lance.ledger.auth.AppUserRepository;
 import com.lance.ledger.common.BusinessRuleException;
 import com.lance.ledger.common.ConflictException;
 import com.lance.ledger.common.NotFoundException;
@@ -42,7 +43,8 @@ class JournalServiceTests {
 	JournalEntryRepository entries = mock(JournalEntryRepository.class);
 	AccountRepository accounts = mock(AccountRepository.class);
 	SettingsService settings = mock(SettingsService.class);
-	JournalService service = new JournalService(entries, accounts, () -> USER, () -> BUSINESS, settings,
+	AppUserRepository users = mock(AppUserRepository.class);
+	JournalService service = new JournalService(entries, accounts, () -> USER, () -> BUSINESS, settings, users,
 			Clock.fixed(TODAY.atStartOfDay(ZoneOffset.UTC).toInstant(), ZoneOffset.UTC));
 
 	Account cash = account(1L, "1000", true);
@@ -271,6 +273,45 @@ class JournalServiceTests {
 		lockThrough(TODAY);
 
 		assertRule(() -> service.reverse(10L, null), "period-locked");
+	}
+
+	// --- R12 ---------------------------------------------------------------------------------------------------------
+
+	@Test
+	void r12LatestDateIsTheEndOfNextFiscalYear() {
+		assertThat(JournalService.latestEntryDate(TODAY, 12)).isEqualTo(LocalDate.of(2027, 12, 31));
+		assertThat(JournalService.latestEntryDate(LocalDate.of(2026, 12, 31), 12)).isEqualTo(LocalDate.of(2027, 12, 31));
+		assertThat(JournalService.latestEntryDate(LocalDate.of(2027, 1, 1), 12)).isEqualTo(LocalDate.of(2028, 12, 31));
+		// June year end: today is in FY2027 (to 2027-06-30), so the limit is the end of FY2028.
+		assertThat(JournalService.latestEntryDate(TODAY, 6)).isEqualTo(LocalDate.of(2028, 6, 30));
+		// February year end: the next fiscal year ends on a leap day, then not.
+		assertThat(JournalService.latestEntryDate(LocalDate.of(2026, 3, 1), 2)).isEqualTo(LocalDate.of(2028, 2, 29));
+		assertThat(JournalService.latestEntryDate(LocalDate.of(2027, 3, 1), 2)).isEqualTo(LocalDate.of(2029, 2, 28));
+	}
+
+	@Test
+	void r12RejectsAnEntryAfterTheEndOfNextFiscalYear() {
+		var tooLate = new JournalEntryRequest(LocalDate.of(2028, 1, 1), "Typo year", null,
+				List.of(line(2, "10.00", null), line(1, null, "10.00")));
+
+		assertThatThrownBy(() -> service.post(tooLate)).isInstanceOfSatisfying(BusinessRuleException.class, ex -> {
+			var problem = ex.toProblemDetail();
+			assertThat(problem.getType()).hasToString(ApiException.PROBLEM_TYPE_BASE + "date-too-far-ahead");
+			assertThat(problem.getProperties()).containsEntry("latestDate", "2027-12-31");
+		});
+		verify(entries, never()).saveAndFlush(any());
+
+		service.post(new JournalEntryRequest(LocalDate.of(2027, 12, 31), "Last allowed day", null,
+				List.of(line(2, "10.00", null), line(1, null, "10.00"))));
+		verify(entries).saveAndFlush(any());
+	}
+
+	@Test
+	void r12AppliesToReversals() {
+		when(entries.findWithLinesByIdAndBusinessId(10L, BUSINESS)).thenReturn(Optional.of(original()));
+
+		assertRule(() -> service.reverse(10L, new ReverseRequest(LocalDate.of(2028, 1, 1), null)), "date-too-far-ahead");
+		verify(entries, never()).saveAndFlush(any());
 	}
 
 	// --- list --------------------------------------------------------------------------------------------------------

@@ -64,9 +64,9 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   the first system admin at startup when none exists.
 - Hibernate `ddl-auto: validate`: the schema comes only from Flyway migrations in
   `backend/src/main/resources/db/migration`. Never edit a committed migration.
-- Seed data lives in `db/seed` (V5, V6_1, V7_1, V9_1) and loads only under the `dev` profile (`application-dev.yml`
+- Seed data lives in `db/seed` (V5, V6_1, V7_1, V9_1, V9_2) and loads only under the `dev` profile (`application-dev.yml`
   adds that Flyway location). The next schema migration is V10; never reuse V5. A dev seed that depends on schema
-  migration `V<n>` is named `V<n>_1__...` in `db/seed` (DESIGN.md §6.3). The seed sets a lock date on Second Company
+  migration `V<n>` is named `V<n>_1__...` in `db/seed` (a second one `V<n>_2__...`, DESIGN.md §6.3). The seed sets a lock date on Second Company
   only; never lock Demo Company in the seed, because the end-to-end tests post there with past dates.
 - DB triggers (V4) raise these SQLSTATEs, for mapping in the service/error layer: unbalanced or < 2 lines → `23514`
   (constraint `journal_entry_balanced` / `journal_entry_min_lines`, checked at **commit**); UPDATE of journal
@@ -100,6 +100,9 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   - R11 (no entry dated on or before `locked_through`) is checked in `JournalService` for posts and reversals, and
     again inside the R9 numbering trigger function, which holds the business row lock. Keep it there; a separate
     trigger could fire before the lock.
+  - R12 (no entry dated after the end of next fiscal year) is service-only: `JournalService.latestEntryDate`, mirrored
+    by `lib/dates.ts` `latestEntryDate`; the front end also warns about any date after today (`futureDateProblem`).
+    Tests that need past fiscal years use past dates (e.g. 2020–2024), never far-future ones.
   - The `Business` entity is `@DynamicUpdate`: write only the columns you change.
 - **Entry numbers (R9)** come from `business.next_entry_number` via a `BEFORE INSERT` trigger: per business, from 1,
   no gaps; any supplied value is ignored. `journal_line.business_id` must equal its entry's (composite FKs, R10).

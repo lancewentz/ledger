@@ -53,6 +53,15 @@ export function fiscalYearStart(iso: string, endMonth: number): string {
   return `${month >= startMonth ? year : year - 1}-${pad(startMonth)}-01`
 }
 
+/**
+ * R12: the latest date an entry can have, the last day of the fiscal year after the one containing `todayIso`. Mirrors
+ * the back end's `JournalService.latestEntryDate`.
+ */
+export function latestEntryDate(todayIso: string, endMonth: number): string {
+  const start = fiscalYearStart(todayIso, endMonth)
+  return addDays(`${Number(start.slice(0, 4)) + 2}${start.slice(4)}`, -1)
+}
+
 /** Month names for the fiscal year-end month (index 0 = January). */
 export const MONTHS = [
   'January',

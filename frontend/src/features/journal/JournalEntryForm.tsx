@@ -6,9 +6,9 @@ import type { AccountSummary, JournalEntryRequest } from '../../api/types'
 import { AccountPicker } from '../../components/AccountPicker'
 import { errorMessage } from '../../components/errors'
 import { Button, cx, Input, Notice, TextField } from '../../components/ui'
-import { isIsoDate } from '../../lib/dates'
+import { isIsoDate, today } from '../../lib/dates'
 import { formatMoney } from '../../lib/money'
-import { blankLine, checkLine, entryTotals, lockedDateProblem, toRequestLines, type LineInput } from './balance'
+import { blankLine, checkLine, entryTotals, futureDateProblem, lockedDateProblem, toRequestLines, type LineInput } from './balance'
 
 const schema = z.object({
   entryDate: z.string().refine(isIsoDate, 'Enter a date.'),
@@ -38,12 +38,15 @@ export function JournalEntryForm({
   error,
   onCancel,
   lockedThrough,
+  fiscalYearEndMonth,
 }: {
   /** Active accounts to choose from (R6). */
   accounts: readonly AccountSummary[]
   defaultDate: string
   /** The business's lock date: the entry must be dated after it (R11). */
   lockedThrough?: string | null
+  /** The fiscal year-end month: the entry can't be dated after the end of next fiscal year (R12). */
+  fiscalYearEndMonth?: number
   onSubmit: (request: JournalEntryRequest) => void
   submitting?: boolean
   /** A server error from the last attempt (422s are shown inline). */
@@ -59,9 +62,14 @@ export function JournalEntryForm({
   const entryDate = useWatch({ control, name: 'entryDate' }) ?? ''
   const totals = entryTotals(lines)
   const dateLocked = lockedDateProblem(entryDate, lockedThrough)
+  const future = futureDateProblem(entryDate, today(), fiscalYearEndMonth)
+  const dateError = dateLocked ?? (future && 'error' in future ? future.error : undefined)
 
   const submit = handleSubmit((v) => {
-    if (!entryTotals(v.lines).canPost || lockedDateProblem(v.entryDate, lockedThrough)) return
+    const tooFar = futureDateProblem(v.entryDate, today(), fiscalYearEndMonth)
+    if (!entryTotals(v.lines).canPost || lockedDateProblem(v.entryDate, lockedThrough) || (tooFar && 'error' in tooFar)) {
+      return
+    }
     onSubmit({
       entryDate: v.entryDate,
       description: v.description.trim(),
@@ -72,7 +80,9 @@ export function JournalEntryForm({
 
   const whyNotPost = dateLocked
     ? 'Choose a date after the lock date.'
-    : !totals.canPost
+    : dateError
+      ? 'Check the date.'
+      : !totals.canPost
     ? totals.invalidLines > 0
       ? 'Fix the highlighted lines.'
       : totals.validLines < 2
@@ -88,7 +98,8 @@ export function JournalEntryForm({
         <TextField
           label="Date"
           type="date"
-          error={formState.errors.entryDate?.message ?? dateLocked}
+          error={formState.errors.entryDate?.message ?? dateError}
+          hint={future && 'warning' in future ? future.warning : undefined}
           {...register('entryDate')}
         />
         <TextField
@@ -222,7 +233,7 @@ export function JournalEntryForm({
       {error ? <Notice tone="error">{errorMessage(error)}</Notice> : null}
 
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" variant="primary" disabled={!totals.canPost || !!dateLocked} busy={submitting}>
+        <Button type="submit" variant="primary" disabled={!totals.canPost || !!dateError} busy={submitting}>
           Post entry
         </Button>
         {onCancel && <Button onClick={onCancel}>Cancel</Button>}

@@ -314,11 +314,12 @@ class ReportServiceTests {
 		var from = LocalDate.of(2026, 11, 1);
 		when(reports.totalsBefore(4L, from))
 			.thenReturn(new BigDecimal[] { new BigDecimal("100.00"), new BigDecimal("600.00") });
-		when(reports.ledgerRows(4L, from, null)).thenReturn(List.of(
+		when(reports.ledgerRows(4L, from, TODAY)).thenReturn(List.of(
 				row(1, "0.00", "250.00"), row(2, "700.00", "0.00"), row(3, "0.00", "50.25")));
 
 		var ledger = service.ledger(4L, from, null);
 
+		assertThat(ledger.to()).isEqualTo(TODAY); // no end date means today
 		assertThat(ledger.openingBalance()).isEqualTo("500.00");
 		assertThat(ledger.lines()).extracting(LedgerLine::balance)
 			.containsExactly("750.00", "50.00", "100.25");

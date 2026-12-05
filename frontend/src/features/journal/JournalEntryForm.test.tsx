@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '../../api/client'
 import type { AccountSummary } from '../../api/types'
+import { addDays, latestEntryDate, today } from '../../lib/dates'
 import { JournalEntryForm } from './JournalEntryForm'
 
 const account = (id: number, code: string, name: string, type: AccountSummary['type']): AccountSummary => ({
@@ -149,6 +150,27 @@ describe('JournalEntryForm', () => {
     expect(post()).toBeEnabled()
     await user.click(post())
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ entryDate: '2026-11-21' }))
+  })
+
+  it('warns about a future date, and rejects one after the end of next fiscal year (R12)', async () => {
+    const latest = latestEntryDate(today(), 12)
+    const { user } = renderForm({ defaultDate: addDays(today(), 3), fiscalYearEndMonth: 12 })
+    await user.type(screen.getByLabelText('Description'), 'Rent')
+    await pickAccount(user, 1, 'rent', 'Rent Expense')
+    await user.type(amount(1, 'debit'), '10')
+    await pickAccount(user, 2, 'cash', 'Cash')
+    await user.type(amount(2, 'credit'), '10')
+
+    expect(screen.getByText(/This date is in the future/)).toBeInTheDocument()
+    expect(post()).toBeEnabled()
+
+    const date = screen.getByLabelText('Date')
+    await user.clear(date)
+    await user.type(date, addDays(latest, 1))
+    expect(screen.getByText(/the end of next fiscal year\. Check the year\./)).toBeInTheDocument()
+    expect(date).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByText('Check the date.')).toBeInTheDocument()
+    expect(post()).toBeDisabled()
   })
 
   it('keeps at least two lines', async () => {

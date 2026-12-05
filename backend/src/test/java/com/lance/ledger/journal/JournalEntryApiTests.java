@@ -107,6 +107,7 @@ class JournalEntryApiTests {
 			.andExpect(jsonPath("$.reversedByEntryId").doesNotExist())
 			.andExpect(jsonPath("$.total").value("1500.00"))
 			.andExpect(jsonPath("$.createdBy").value(admin))
+			.andExpect(jsonPath("$.createdByName").value("Test business admin"))
 			.andExpect(jsonPath("$.createdAt").isString())
 			.andExpect(jsonPath("$.lines", hasSize(2)))
 			.andExpect(jsonPath("$.lines[0].lineNumber").value(1))

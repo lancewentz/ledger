@@ -2,7 +2,7 @@
 // is decimal.js on strings.
 
 import type { JournalLineRequest } from '../../api/types'
-import { formatDate, isIsoDate } from '../../lib/dates'
+import { formatDate, isIsoDate, latestEntryDate } from '../../lib/dates'
 import { Decimal, parseAmount, toMoneyString, ZERO } from '../../lib/money'
 
 export interface LineInput {
@@ -98,4 +98,23 @@ export function toRequestLines(lines: readonly LineInput[]): JournalLineRequest[
 export function lockedDateProblem(entryDate: string, lockedThrough: string | null | undefined): string | undefined {
   if (!lockedThrough || !isIsoDate(entryDate) || entryDate > lockedThrough) return undefined
   return `The books are locked through ${formatDate(lockedThrough)}. Use a later date.`
+}
+
+/**
+ * Dates after today. After the end of next fiscal year (R12, `endMonth` known) it is an error the server would reject
+ * too; otherwise a future date is allowed but gets a warning, since it is usually a typo.
+ */
+export function futureDateProblem(
+  entryDate: string,
+  todayIso: string,
+  endMonth: number | undefined,
+): { error: string } | { warning: string } | undefined {
+  if (!isIsoDate(entryDate) || entryDate <= todayIso) return undefined
+  if (endMonth !== undefined) {
+    const latest = latestEntryDate(todayIso, endMonth)
+    if (entryDate > latest) {
+      return { error: `Entries can be dated up to ${formatDate(latest)}, the end of next fiscal year. Check the year.` }
+    }
+  }
+  return { warning: `This date is in the future (${formatDate(entryDate)}). Check that it is right.` }
 }

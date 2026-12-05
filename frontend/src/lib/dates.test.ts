@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { addDays, fiscalYearStart, formatDate, isIsoDate } from './dates'
+import { addDays, fiscalYearStart, formatDate, isIsoDate, latestEntryDate } from './dates'
 
 describe('fiscalYearStart', () => {
   it('matches the examples in DESIGN.md §5.5', () => {
@@ -42,5 +42,15 @@ describe('isIsoDate and formatDate', () => {
     expect(isIsoDate('2028-02-29')).toBe(true)
     expect(isIsoDate('2027-02-29')).toBe(false)
     expect(formatDate('2026-11-20')).toBe('Nov 20, 2026')
+  })
+})
+
+describe('latestEntryDate', () => {
+  it('is the last day of next fiscal year, as in the back end (R12)', () => {
+    expect(latestEntryDate('2026-11-23', 12)).toBe('2027-12-31')
+    expect(latestEntryDate('2027-01-01', 12)).toBe('2028-12-31')
+    expect(latestEntryDate('2026-11-23', 6)).toBe('2028-06-30')
+    expect(latestEntryDate('2026-03-01', 2)).toBe('2028-02-29')
+    expect(latestEntryDate('2027-03-01', 2)).toBe('2029-02-28')
   })
 })

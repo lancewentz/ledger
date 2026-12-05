@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
-import { blankLine, checkLine, entryTotals, lockedDateProblem, toRequestLines, type LineInput } from './balance'
+import {
+  blankLine,
+  checkLine,
+  entryTotals,
+  futureDateProblem,
+  lockedDateProblem,
+  toRequestLines,
+  type LineInput,
+} from './balance'
 
 const line = (accountId: string, debit = '', credit = '', memo = ''): LineInput => ({ accountId, debit, credit, memo })
 
@@ -94,5 +102,30 @@ describe('lockedDateProblem (R11)', () => {
   it('leaves an unfinished date to the date validation', () => {
     expect(lockedDateProblem('', '2025-12-31')).toBeUndefined()
     expect(lockedDateProblem('2025-02-30', '2025-12-31')).toBeUndefined()
+  })
+})
+
+describe('futureDateProblem', () => {
+  const today = '2026-11-23'
+
+  it('says nothing about today, past dates or an unfinished date', () => {
+    expect(futureDateProblem(today, today, 12)).toBeUndefined()
+    expect(futureDateProblem('2020-01-01', today, 12)).toBeUndefined()
+    expect(futureDateProblem('2026-1', today, 12)).toBeUndefined()
+  })
+
+  it('warns about a future date up to the end of next fiscal year (R12)', () => {
+    expect(futureDateProblem('2026-11-24', today, 12)).toEqual({
+      warning: 'This date is in the future (Nov 24, 2026). Check that it is right.',
+    })
+    expect(futureDateProblem('2027-12-31', today, 12)).toHaveProperty('warning')
+  })
+
+  it('rejects a date after the end of next fiscal year', () => {
+    expect(futureDateProblem('2028-01-01', today, 12)).toEqual({
+      error: 'Entries can be dated up to Dec 31, 2027, the end of next fiscal year. Check the year.',
+    })
+    // Without the settings it can only warn; the server still rejects it.
+    expect(futureDateProblem('2062-01-01', today, undefined)).toHaveProperty('warning')
   })
 })

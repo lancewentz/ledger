@@ -176,6 +176,7 @@ These rules must **never** be violated. Enforce each one in the service layer **
 | R9 | Entry numbers are sequential **per business**, start at 1, have no gaps, and are never reused. *(v1.0: one global sequence.)* | DB trigger + per-business counter (§6.4) |
 | R10 | An entry, its lines, the accounts they post to, an account's parent, and a reversal's original all belong to the **same business**. | DB composite foreign keys + service |
 | R11 | An entry's date must be **after the business's lock date** (`locked_through`), when one is set. Reversals included. *(v1.2)* | Service + DB trigger (§6.5) |
+| R12 | An entry's date must be **no later than the last day of the next fiscal year** (relative to today), which catches mistyped years. Reversals included. Dates after today but within the limit are allowed; the front end warns about them. *(Added later.)* | Service (depends on "today", so not in the DB) |
 
 ### 5.3 Correcting Mistakes
 There is no edit. To fix a posted entry, the user **reverses** it (which creates a mirror-image entry dated today, or a chosen date) and then posts a new, correct entry. This keeps a full audit trail. It is standard accounting practice and a deliberate design decision.
@@ -378,6 +379,9 @@ Plus one demo user (`demo` / `demo1234`) and about 10 sample journal entries so 
 - `V9_1` (v1.2, §6.5) gives both businesses a Retained Earnings account and entries in their previous fiscal year.
   Second Company has a June year end and is locked through 2026-06-30, so the demo shows a non-December year and a
   lock date.
+- `V9_2` *(added later)* gives Demo Company three more past fiscal years of entries (FY2023, FY2024 and more of
+  FY2025), so the reports and the computed year-end close show several prior years. A second seed after the same
+  schema migration takes the next suffix (`V<n>_2`).
 
 ### 6.4 Businesses, Users and Isolation (V6–V8) *(new in v1.1)*
 
@@ -616,7 +620,7 @@ All paths below are under `/businesses/{businessId}`.
 | PUT | `/accounts/{id}` | Update name, description, parent. `code` and `type` are locked once the account has postings |
 | POST | `/accounts/{id}/deactivate` | Deactivate |
 | POST | `/accounts/{id}/activate` | Reactivate |
-| GET | `/accounts/{id}/ledger` | General ledger: `?from=&to=` → opening balance, lines with running balance, closing balance |
+| GET | `/accounts/{id}/ledger` | General ledger: `?from=&to=` → opening balance, lines with running balance, closing balance. Missing `from` means from the beginning, missing `to` means today (returned in `to`) |
 
 There is no DELETE (R7).
 
@@ -633,9 +637,9 @@ All paths below are under `/businesses/{businessId}`.
 | Method | Path | Description |
 |---|---|---|
 | GET | `/journal-entries` | List. Filters: `from`, `to`, `accountId`, `q` |
-| GET | `/journal-entries/{id}` | Entry with lines |
-| POST | `/journal-entries` | Create and post (validated against R1–R6, R10, R11) |
-| POST | `/journal-entries/{id}/reverse` | Create a reversing entry. Body: `{ "entryDate": "...", "description": "..." }` (both optional). The date must be after the lock date (R11) |
+| GET | `/journal-entries/{id}` | Entry with lines, and who posted it (`createdBy`, `createdByName`) |
+| POST | `/journal-entries` | Create and post (validated against R1–R6, R10–R12) |
+| POST | `/journal-entries/{id}/reverse` | Create a reversing entry. Body: `{ "entryDate": "...", "description": "..." }` (both optional). The date must be after the lock date (R11) and within R12 |
 
 There is no PUT or DELETE (R5).
 
@@ -724,7 +728,7 @@ All paths below are under `/admin` and need a system admin (else 403). None of t
 | 403 | Authenticated but not allowed: business suspended (A2), user calling a business-admin endpoint, non-system-admin calling `/admin` |
 | 404 | Resource not found, **or** a business the caller is not an active member of (A1). A system admin calling a business data endpoint also gets 404 |
 | 409 | Conflict: duplicate account code, entry already reversed, already a member, last business admin (A4), last system admin (A5) |
-| 422 | Business-rule violation (R1–R6, R10, R11 `period-locked`), invalid or expired email token, invalid year-end settings (`retained-earnings-not-equity`, `lock-date-in-future`) |
+| 422 | Business-rule violation (R1–R6, R10, R11 `period-locked`, R12 `date-too-far-ahead` with `latestDate`), invalid or expired email token, invalid year-end settings (`retained-earnings-not-equity`, `lock-date-in-future`) |
 
 ---
 

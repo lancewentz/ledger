@@ -56,7 +56,8 @@ public class ReportService {
 	}
 
 	public AccountLedger ledger(long accountId, LocalDate from, LocalDate to) {
-		checkRange(from, to);
+		var end = to != null ? to : today();
+		checkRange(from, end);
 		var account = accounts.findByIdAndBusinessId(accountId, currentBusiness.id()).orElseThrow(() -> new NotFoundException("Account", accountId));
 		var type = account.getType();
 
@@ -70,7 +71,7 @@ public class ReportService {
 		var debits = ZERO;
 		var credits = ZERO;
 		var lines = new ArrayList<LedgerLine>();
-		for (var row : reports.ledgerRows(accountId, from, to)) {
+		for (var row : reports.ledgerRows(accountId, from, end)) {
 			running = running.add(type.balance(row.debit(), row.credit()));
 			debits = debits.add(row.debit());
 			credits = credits.add(row.credit());
@@ -78,7 +79,7 @@ public class ReportService {
 					row.reference(), row.lineNumber(), Money.format(row.debit()), Money.format(row.credit()),
 					row.memo(), Money.format(running)));
 		}
-		return new AccountLedger(account.getId(), account.getCode(), account.getName(), type, from, to, now(),
+		return new AccountLedger(account.getId(), account.getCode(), account.getName(), type, from, end, now(),
 				Money.format(opening), lines, Money.format(debits), Money.format(credits), Money.format(running));
 	}
 

@@ -103,6 +103,8 @@ export interface JournalLine {
 export interface JournalEntry extends JournalEntrySummary {
   reversedByEntryId: number | null
   createdBy: number
+  /** The poster's display name (null only if the user record is missing). */
+  createdByName: string | null
   createdAt: Instant
   lines: JournalLine[]
 }

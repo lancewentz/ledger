@@ -16,12 +16,15 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.lance.ledger.account.Account;
 import com.lance.ledger.account.AccountRepository;
+import com.lance.ledger.auth.AppUser;
+import com.lance.ledger.auth.AppUserRepository;
 import com.lance.ledger.auth.CurrentUser;
 import com.lance.ledger.business.CurrentBusiness;
 import com.lance.ledger.business.SettingsService;
 import com.lance.ledger.common.BadRequestException;
 import com.lance.ledger.common.BusinessRuleException;
 import com.lance.ledger.common.ConflictException;
+import com.lance.ledger.common.FiscalYear;
 import com.lance.ledger.common.Money;
 import com.lance.ledger.common.NotFoundException;
 import com.lance.ledger.common.Search;
@@ -53,15 +56,17 @@ public class JournalService {
 	private final CurrentUser currentUser;
 	private final CurrentBusiness currentBusiness;
 	private final SettingsService settings;
+	private final AppUserRepository users;
 	private final Clock clock;
 
 	public JournalService(JournalEntryRepository entries, AccountRepository accounts, CurrentUser currentUser,
-			CurrentBusiness currentBusiness, SettingsService settings, Clock clock) {
+			CurrentBusiness currentBusiness, SettingsService settings, AppUserRepository users, Clock clock) {
 		this.entries = entries;
 		this.accounts = accounts;
 		this.currentUser = currentUser;
 		this.currentBusiness = currentBusiness;
 		this.settings = settings;
+		this.users = users;
 		this.clock = clock;
 	}
 
@@ -110,7 +115,7 @@ public class JournalService {
 			throw new UnbalancedEntryException(debits, credits);
 		}
 
-		requireOpenPeriod(request.entryDate());
+		requirePostableDate(request.entryDate());
 
 		var byId = loadAccounts(lines.stream().map(JournalLineRequest::accountId).toList());
 		for (int i = 0; i < lines.size(); i++) {
@@ -145,7 +150,7 @@ public class JournalService {
 		}
 
 		var date = request != null && request.entryDate() != null ? request.entryDate() : LocalDate.now(clock);
-		requireOpenPeriod(date);
+		requirePostableDate(date);
 		var description = request != null && request.description() != null && !request.description().isBlank()
 				? request.description().strip()
 				: truncate("Reversal of entry #" + original.getEntryNumber() + ": " + original.getDescription());
@@ -168,12 +173,26 @@ public class JournalService {
 		return saved;
 	}
 
-	/** R11. A reversal of an entry in a locked period is allowed, as long as the reversal itself is dated later. */
-	private void requireOpenPeriod(LocalDate date) {
-		var lockedThrough = settings.yearEnd(currentBusiness.id()).lockedThrough();
+	/**
+	 * R11: a reversal of an entry in a locked period is allowed, as long as the reversal itself is dated later. R12: no
+	 * date after the end of the next fiscal year, which catches typos like 2062 for 2026.
+	 */
+	private void requirePostableDate(LocalDate date) {
+		var yearEnd = settings.yearEnd(currentBusiness.id());
+		var lockedThrough = yearEnd.lockedThrough();
 		if (lockedThrough != null && !date.isAfter(lockedThrough)) {
 			throw new PeriodLockedException(date, lockedThrough);
 		}
+		var latest = latestEntryDate(LocalDate.now(clock), yearEnd.fiscalYearEndMonth());
+		if (date.isAfter(latest)) {
+			throw new DateTooFarAheadException(date, latest);
+		}
+	}
+
+	/** R12: the last day of the fiscal year after the one containing {@code today}. */
+	static LocalDate latestEntryDate(LocalDate today, int fiscalYearEndMonth) {
+		var current = FiscalYear.containing(today, fiscalYearEndMonth);
+		return FiscalYear.containing(current.end().plusDays(1), fiscalYearEndMonth).end();
 	}
 
 	private JournalEntry find(long id) {
@@ -224,7 +243,8 @@ public class JournalService {
 		}).toList();
 		return new JournalEntryResponse(e.getId(), e.getEntryNumber(), e.getEntryDate(), e.getDescription(),
 				e.getReference(), e.getReversesEntryId(), entries.findReversalIdOf(e.getId()).orElse(null),
-				Money.format(e.total()), e.getCreatedBy(), e.getCreatedAt(), lines);
+				Money.format(e.total()), e.getCreatedBy(),
+				users.findById(e.getCreatedBy()).map(AppUser::getDisplayName).orElse(null), e.getCreatedAt(), lines);
 	}
 
 	private static String blankToNull(String s) {

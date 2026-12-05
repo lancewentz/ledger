@@ -19,7 +19,7 @@ export function NewJournalEntryPage() {
     queryKey: businessKey(business.id, 'accounts', 'active'),
     queryFn: () => accountsApi.listAll(business.id, { active: true }),
   })
-  // The lock date (R11) only improves the form's feedback; the server enforces it either way.
+  // The lock date (R11) and the latest date (R12) only improve the form's feedback; the server enforces them either way.
   const settings = useSettings(business.id)
   const post = useMutation({
     mutationFn: (request: JournalEntryRequest) => journalApi.post(business.id, request),
@@ -50,6 +50,7 @@ export function NewJournalEntryPage() {
           accounts={accounts.data}
           defaultDate={today()}
           lockedThrough={settings.data?.lockedThrough}
+          fiscalYearEndMonth={settings.data?.fiscalYearEndMonth}
           onSubmit={(request) => post.mutate(request)}
           submitting={post.isPending}
           error={post.error}

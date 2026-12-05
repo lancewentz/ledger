@@ -53,7 +53,7 @@ class DevSeedDataTests {
 	@Test
 	void devProfileAppliesSeedMigrations() {
 		assertThat(Arrays.stream(flyway.info().applied()).map(MigrationInfo::getVersion).map(Object::toString))
-			.containsExactly("1", "2", "3", "4", "5", "6", "6.1", "7", "7.1", "8", "9", "9.1");
+			.containsExactly("1", "2", "3", "4", "5", "6", "6.1", "7", "7.1", "8", "9", "9.1", "9.2");
 	}
 
 	@Test
@@ -117,9 +117,22 @@ class DevSeedDataTests {
 		Long next = owner.queryForObject("SELECT next_entry_number FROM business WHERE name = 'Demo Company'",
 				Long.class);
 
-		assertThat(numbers).hasSize(15).first().isEqualTo(1L);
-		assertThat(numbers).last().isEqualTo(15L);
-		assertThat(next).isEqualTo(16L);
+		// 15 from V5 and V9_1, 25 from V9_2
+		assertThat(numbers).hasSize(40).first().isEqualTo(1L);
+		assertThat(numbers).last().isEqualTo(40L);
+		assertThat(next).isEqualTo(41L);
+	}
+
+	@Test
+	void demoCompanyHasSeveralPastFiscalYears() {
+		var perYear = owner.queryForList("""
+				SELECT y || ' ' || count(*)
+				  FROM (SELECT extract(year FROM entry_date)::int AS y FROM journal_entry
+				         WHERE business_id = (SELECT id FROM business WHERE name = 'Demo Company')) e
+				 GROUP BY y ORDER BY y""", String.class);
+
+		// V9_2's history, V9_1's two FY2025 entries, and V5's FY2026 entries
+		assertThat(perYear).containsExactly("2023 9", "2024 9", "2025 9", "2026 13");
 	}
 
 	@Test
@@ -143,7 +156,7 @@ class DevSeedDataTests {
 		Integer reversals = owner.queryForObject(
 				"SELECT count(*) FROM journal_entry WHERE reverses_entry_id IS NOT NULL", Integer.class);
 
-		assertThat(entries).isEqualTo(15);
+		assertThat(entries).isEqualTo(40);
 		assertThat(unbalanced).isZero();
 		assertThat(reversals).isEqualTo(1);
 	}
@@ -157,8 +170,8 @@ class DevSeedDataTests {
 				BigDecimal.class);
 
 		// 50000 + 20000 - 4000 - 1500 + 3450.75 + 4000 - 5200 - 3000 - 287.40 + 287.40 - 287.40 - 2000, plus V9_1's
-		// 8000 - 1500 in FY2025
-		assertThat(cash).isEqualByComparingTo("67963.35");
+		// 8000 - 1500 in FY2025, plus V9_2's history: FY2023 +11460.25, FY2024 -274.20, FY2025 -1718.10
+		assertThat(cash).isEqualByComparingTo("77431.30");
 	}
 
 	@Test
@@ -178,8 +191,9 @@ class DevSeedDataTests {
 	@Test
 	void seedsPriorFiscalYearIncome() {
 		// Revenue minus expense before each business's current fiscal year: FY2026 from 2026-01-01, and FY2027 from
-		// 2026-07-01 for Second Company's June year end.
-		assertThat(priorIncome("Demo Company", "2026-01-01")).isEqualByComparingTo("6500.00");
+		// 2026-07-01 for Second Company's June year end. Demo Company: FY2023 6060.25 + FY2024 1525.80 + FY2025 6781.90.
+		assertThat(priorIncome("Demo Company", "2026-01-01")).isEqualByComparingTo("14367.95");
+		assertThat(priorIncome("Demo Company", "2024-01-01")).isEqualByComparingTo("6060.25");
 		assertThat(priorIncome("Second Company", "2026-07-01")).isEqualByComparingTo("1800.00");
 	}
 

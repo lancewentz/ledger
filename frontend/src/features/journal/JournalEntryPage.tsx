@@ -28,7 +28,7 @@ import { sum } from '../../lib/money'
 import { businessKey } from '../business/queryKeys'
 import { useBusiness } from '../business/useBusiness'
 import { useSettings } from '../settings/useSettings'
-import { lockedDateProblem } from './balance'
+import { futureDateProblem, lockedDateProblem } from './balance'
 
 /** `/b/:id/journal/:entryId`: one entry with its lines and a Reverse button. */
 export function JournalEntryPage() {
@@ -60,7 +60,7 @@ export function JournalEntryPage() {
             {e.reversedByEntryId !== null && <Badge tone="slate">Reversed</Badge>}
           </span>
         }
-        subtitle={`${formatDate(e.entryDate)} · posted ${formatInstant(e.createdAt)}`}
+        subtitle={`${formatDate(e.entryDate)} · posted ${formatInstant(e.createdAt)}${e.createdByName ? ` by ${e.createdByName}` : ''}`}
         actions={
           <>
             <Link to={`/b/${business.id}/journal`} className="text-sm text-slate-600 hover:underline">
@@ -167,7 +167,9 @@ function ReverseDialog({ entry, open, onClose }: { entry: JournalEntry; open: bo
   const [date, setDate] = useState(today())
   const [description, setDescription] = useState('')
   const settings = useSettings(business.id)
-  const dateLocked = lockedDateProblem(date, settings.data?.lockedThrough)
+  const future = futureDateProblem(date, today(), settings.data?.fiscalYearEndMonth)
+  const dateError =
+    lockedDateProblem(date, settings.data?.lockedThrough) ?? (future && 'error' in future ? future.error : undefined)
   const reverse = useMutation({
     mutationFn: () =>
       journalApi.reverse(business.id, entry.id, {
@@ -199,7 +201,8 @@ function ReverseDialog({ entry, open, onClose }: { entry: JournalEntry; open: bo
           type="date"
           value={date}
           onChange={(ev) => setDate(ev.target.value)}
-          error={dateLocked}
+          error={dateError}
+          hint={future && 'warning' in future ? future.warning : undefined}
           required
         />
         <TextField
@@ -211,7 +214,7 @@ function ReverseDialog({ entry, open, onClose }: { entry: JournalEntry; open: bo
         />
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="danger" busy={reverse.isPending} disabled={!isIsoDate(date) || !!dateLocked}>
+          <Button type="submit" variant="danger" busy={reverse.isPending} disabled={!isIsoDate(date) || !!dateError}>
             Post reversal
           </Button>
         </div>

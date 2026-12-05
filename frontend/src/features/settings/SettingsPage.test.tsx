@@ -122,7 +122,10 @@ describe('settings page', () => {
     renderApp('/b/7/reports/income-statement')
 
     expect(await screen.findByText('Jul 1, 2026 to Nov 20, 2026')).toBeInTheDocument()
-    const reportCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes('income-statement'))
+    // The by-year chart asks for past fiscal years (with a `to`); the statement itself is one call without one.
+    const reportCalls = fetchMock.mock.calls.filter(
+      ([url]) => String(url).includes('income-statement') && !String(url).includes('to='),
+    )
     expect(reportCalls).toHaveLength(1)
     expect(String(reportCalls[0]![0])).toContain('from=2026-07-01')
   })

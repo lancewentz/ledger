@@ -9,6 +9,7 @@ import { businessKey } from '../business/queryKeys'
 import { useBusiness } from '../business/useBusiness'
 import { useSettings } from '../settings/useSettings'
 import { DateRange } from './DateControls'
+import { IncomeByYearChart } from './IncomeByYearChart'
 import { GeneratedAt, SectionRows, TotalRow } from './ReportParts'
 
 /**
@@ -60,6 +61,14 @@ export function IncomeStatementPage() {
           setParams(next)
         }}
       />
+      {fiscalYear && (
+        <IncomeByYearChart
+          businessId={business.id}
+          currentFiscalYear={fiscalYear}
+          selected={{ from, to }}
+          onSelect={(year) => setParams(year.to ? { from: year.from, to: year.to } : { from: year.from })}
+        />
+      )}
       {report.isPending ? (
         <Loading />
       ) : report.isError ? (
