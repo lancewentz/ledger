@@ -11,6 +11,7 @@ import { AdminBusinessesPage } from './features/admin/AdminBusinessesPage'
 import { AdminUsersPage } from './features/admin/AdminUsersPage'
 import { ActivatePage } from './features/auth/ActivatePage'
 import { ForgotPasswordPage } from './features/auth/ForgotPasswordPage'
+import { GoogleCallbackPage } from './features/auth/GoogleCallbackPage'
 import { HomePage } from './features/auth/HomePage'
 import { LoginPage } from './features/auth/LoginPage'
 import { MyAccountPage } from './features/auth/MyAccountPage'
@@ -35,6 +36,7 @@ export const routes: RouteObject[] = [
       { path: '/forgot-password', element: <ForgotPasswordPage /> },
       { path: '/reset-password', element: <ResetPasswordPage /> },
       { path: '/activate', element: <ActivatePage /> },
+      { path: '/auth/google/callback', element: <GoogleCallbackPage /> },
       {
         element: <RequireAuth />,
         children: [

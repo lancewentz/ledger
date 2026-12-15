@@ -61,11 +61,12 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   to `8h`. Mail: `LEDGER_MAIL_HOST`/`LEDGER_MAIL_PORT` (default Mailpit `localhost:1025`), `LEDGER_MAIL_USERNAME`,
   `LEDGER_MAIL_PASSWORD`, `LEDGER_MAIL_FROM`, `LEDGER_APP_BASE_URL` (front end; links in emails point there,
   default `http://localhost:5173`). `LEDGER_BOOTSTRAP_ADMIN_EMAIL` (+ optional `LEDGER_BOOTSTRAP_ADMIN_NAME`) invites
-  the first system admin at startup when none exists.
+  the first system admin at startup when none exists. `LEDGER_GOOGLE_CLIENT_ID` + `LEDGER_GOOGLE_CLIENT_SECRET`
+  turn on Google sign-in (both or neither; startup fails on one alone); Compose passes them from a git-ignored `.env`.
 - Hibernate `ddl-auto: validate`: the schema comes only from Flyway migrations in
   `backend/src/main/resources/db/migration`. Never edit a committed migration.
 - Seed data lives in `db/seed` (V5, V6_1, V7_1, V9_1, V9_2, V10_1) and loads only under the `dev` profile
-  (`application-dev.yml` adds that Flyway location). The next schema migration is V11; never reuse V5. A dev seed that depends on schema
+  (`application-dev.yml` adds that Flyway location). The next schema migration is V12; never reuse V5. A dev seed that depends on schema
   migration `V<n>` is named `V<n>_1__...` in `db/seed` (a second one `V<n>_2__...`, DESIGN.md §6.3). The seed sets a lock date on Second Company
   only; never lock Demo Company in the seed, because the end-to-end tests post there with past dates.
 - DB triggers (V4) raise these SQLSTATEs, for mapping in the service/error layer: unbalanced or < 2 lines → `23514`
@@ -126,6 +127,24 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   logs failures) only after commit. One-time links come from `UserTokenService.issue`/`consume` (hash stored, single
   use, newest-only, INVITE 7 days / RESET 1 hour; any bad link → 422 `invalid-token`). Invitations go through
   `auth.Invitations` (activation link for INVITED users, notification for ACTIVE ones). Never log a link or token.
+- **Google sign-in (Phase 10, V11, DESIGN.md §5.4).**
+  - Code flow with PKCE finished on the back end: `auth.HttpGoogleIdentityClient` exchanges the code (client secret,
+    `RestClient`) and checks the ID token with Nimbus (signature via Google's JWKS, `iss`, `aud`, `exp`, `nonce`,
+    `email_verified`). The front end never loads a Google script; `features/auth/google.ts` keeps `state`, `nonce`
+    and the verifier in `sessionStorage` (`ledger.google`) and `GoogleCallbackPage` finishes login / activate /
+    connect.
+  - Users are found by `app_user.google_subject` only, **never by email**. Linking happens only in
+    `AuthService.activateWithGoogle` (invitation link) and `connectGoogle` (current password). Connect and disconnect
+    check the password before calling Google, so a mistyped password can retry with the same code; disconnect bumps
+    `credentials_changed_at`.
+  - An ACTIVE user may have no password (`AppUser.hasPassword()`): never call `passwords.matches` on a null hash, and
+    `reactivate` counts a Google link. The redirect URI is `GoogleConfig.redirectUri` (`LEDGER_APP_BASE_URL` +
+    `/auth/google/callback`), never from a request. Never log a code or Google token.
+  - With Google off every Google endpoint is 404 `google-disabled` (`GoogleSignInDisabledException`).
+  - Tests: `TestcontainersConfiguration` registers `auth.FakeGoogleIdentityClient` (`codeFor(subject)`,
+    `codeForNewAccount()`); the default context has Google **off**, `GoogleSignInApiTests` turns it on with properties
+    (its own context). `HttpGoogleIdentityClientTests` runs the real client against a JDK `HttpServer` stub with its
+    own RSA key. Front-end tests stub `googleRedirect.go`. A real Google sign-in can't run in CI or e2e.
 - Tests never send real email: `TestcontainersConfiguration` registers `auth.RecordingMailer` as the primary
   `Mailer`. Find a test's mail with `mailer.lastTo(email)` and its link with `RecordingMailer.tokenIn(mail)`. A test
   that needs startup properties (like `BootstrapAdminTests`) gets its own context and therefore its own database.
@@ -207,5 +226,7 @@ Docker must be running for the tests (Testcontainers) and for Compose.
 - [x] Phase 6: front end
 - [x] Phase 7: CI and end-to-end (done when CI is green on `main`)
 - [x] Phase 9: year end (DESIGN.md v1.2: §5.5, §6.5), built before Phase 8
+- [x] Phase 10: sign in with Google (DESIGN.md v1.3: §5.4, §6.7). Real sign-in checked by the owner on localhost
+  (2026-12-14) with a Google client in "Testing" mode
 - [ ] Phase 8: deploy to AWS (on hold: whether and where to host is undecided; a proposal for one EC2 instance with
   Docker Compose, Terraform and SES exists but nothing is built)

@@ -12,11 +12,16 @@ import org.springframework.web.bind.annotation.RestController;
 import com.lance.ledger.auth.AuthDtos.ActivateRequest;
 import com.lance.ledger.auth.AuthDtos.ChangePasswordRequest;
 import com.lance.ledger.auth.AuthDtos.ForgotPasswordRequest;
+import com.lance.ledger.auth.AuthDtos.GoogleActivateRequest;
+import com.lance.ledger.auth.AuthDtos.GoogleConnectRequest;
+import com.lance.ledger.auth.AuthDtos.GoogleDisconnectRequest;
+import com.lance.ledger.auth.AuthDtos.GoogleLoginRequest;
 import com.lance.ledger.auth.AuthDtos.LinkCheckRequest;
 import com.lance.ledger.auth.AuthDtos.LinkCheckResponse;
 import com.lance.ledger.auth.AuthDtos.LoginRequest;
 import com.lance.ledger.auth.AuthDtos.LoginResponse;
 import com.lance.ledger.auth.AuthDtos.MeResponse;
+import com.lance.ledger.auth.AuthDtos.ProvidersResponse;
 import com.lance.ledger.auth.AuthDtos.ResetPasswordRequest;
 import com.lance.ledger.auth.AuthDtos.TokenResponse;
 import com.lance.ledger.auth.AuthDtos.UpdateMeRequest;
@@ -26,7 +31,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 
-/** Login, the current user, activation and password reset (DESIGN.md §7.1). */
+/** Login, the current user, activation, password reset and Google sign-in (DESIGN.md §7.1). */
 @RestController
 @RequestMapping("/api/v1/auth")
 @Tag(name = "Auth")
@@ -88,6 +93,53 @@ public class AuthController {
 			description = "The account's email and name. A bad token is 422 invalid-token.")
 	public LinkCheckResponse checkReset(@Valid @RequestBody LinkCheckRequest request) {
 		return service.checkReset(request.token());
+	}
+
+	// --- Google sign-in (v1.3, DESIGN.md §5.4) -------------------------------------------------------------------------
+
+	@GetMapping("/providers")
+	@SecurityRequirements // public
+	@Operation(summary = "Sign-in methods offered besides a password",
+			description = "{google: {clientId, authorizationUri, redirectUri}}, or {google: null} when Google sign-in "
+					+ "is not configured.")
+	public ProvidersResponse providers() {
+		return service.providers();
+	}
+
+	@PostMapping("/google/login")
+	@SecurityRequirements // public
+	@Operation(summary = "Sign in with Google",
+			description = "With the code Google returned to the callback page, and the PKCE verifier and nonce the page "
+					+ "created. 401 google-not-linked if no user has connected this Google account, "
+					+ "google-sign-in-failed if Google's answer doesn't check out. 404 google-disabled when off.")
+	public LoginResponse googleLogin(@Valid @RequestBody GoogleLoginRequest request) {
+		return service.loginWithGoogle(request.code(), request.codeVerifier(), request.nonce());
+	}
+
+	@PostMapping("/activate/google")
+	@SecurityRequirements // public
+	@Operation(summary = "Accept an invitation with Google instead of a password",
+			description = "Links the Google account and logs in. 422 invalid-token for a bad invitation link, 409 "
+					+ "google-already-linked if that Google account belongs to another user.")
+	public LoginResponse activateWithGoogle(@Valid @RequestBody GoogleActivateRequest request) {
+		return service.activateWithGoogle(request.token(), request.displayName(), request.code(),
+				request.codeVerifier(), request.nonce());
+	}
+
+	@PostMapping("/google/connect")
+	@Operation(summary = "Connect a Google account to the current user",
+			description = "Needs the current password (422 wrong-password). 409 google-already-linked.")
+	public MeResponse connectGoogle(@Valid @RequestBody GoogleConnectRequest request) {
+		return service.connectGoogle(AuthenticatedUser.current().id(), request.code(), request.codeVerifier(),
+				request.nonce(), request.currentPassword());
+	}
+
+	@PostMapping("/google/disconnect")
+	@Operation(summary = "Disconnect Google from the current user",
+			description = "Needs the current password. Returns a new token; every earlier token stops working. 422 "
+					+ "last-sign-in-method if the user has no password.")
+	public TokenResponse disconnectGoogle(@Valid @RequestBody GoogleDisconnectRequest request) {
+		return service.disconnectGoogle(AuthenticatedUser.current().id(), request.currentPassword());
 	}
 
 	@GetMapping("/me")

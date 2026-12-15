@@ -11,6 +11,8 @@ import { ErrorNotice } from '../../components/errors'
 import { Button, Loading, Notice, PasswordField, TextField } from '../../components/ui'
 import { useAuth } from './AuthContext'
 import { AuthCard } from './AuthCard'
+import type { GoogleIntent } from './google'
+import { GoogleButton, OrDivider, useGoogleProvider } from './GoogleButton'
 import { newPasswordFields, PASSWORD_HINT, passwordsMatch } from './passwords'
 
 const schema = z
@@ -52,10 +54,16 @@ export function ActivatePage() {
 function ActivateForm({ token, invitation }: { token: string; invitation: LinkCheckResponse | undefined }) {
   const navigate = useNavigate()
   const { signIn } = useAuth()
-  const { register, handleSubmit, formState } = useForm<Values>({
+  const { register, handleSubmit, formState, trigger, getValues } = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: { displayName: invitation?.displayName ?? '', password: '', confirm: '' },
   })
+  const google = useGoogleProvider()
+  /** Google instead of a password: only the name has to be valid. */
+  async function googleIntent(): Promise<GoogleIntent | null> {
+    if (!(await trigger('displayName'))) return null
+    return { kind: 'activate', token, displayName: getValues('displayName').trim() }
+  }
   const activate = useMutation({
     mutationFn: (v: Values) => authApi.activate(token, v.displayName, v.password),
     onSuccess: (session) => {
@@ -104,6 +112,15 @@ function ActivateForm({ token, invitation }: { token: string; invitation: LinkCh
           Activate account
         </Button>
       </form>
+      {google && (
+        <div className="mt-4 space-y-4">
+          <OrDivider />
+          <p className="text-sm text-slate-600">Skip the password and sign in with your Google account instead.</p>
+          <GoogleButton provider={google} intent={googleIntent} className="w-full">
+            Continue with Google
+          </GoogleButton>
+        </div>
+      )}
     </AuthCard>
   )
 }

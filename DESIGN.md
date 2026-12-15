@@ -1,11 +1,11 @@
 # Ledger — Double-Entry Accounting System
 
-**Design Document — v1.2**
+**Design Document — v1.3**
 **Author:** Lance
 **Status:** v1.0 implemented through Phase 4. v1.1 (multiple businesses, roles, invitations) approved and implemented
 through Phase 7 (CI and end-to-end tests). v1.2 (fiscal year and year end) implemented as Phase 9, which was built
-before Phase 8: AWS deployment is on hold while hosting is decided. Notes marked *as built* record where the
-implementation differs from the original text.
+before Phase 8: AWS deployment is on hold while hosting is decided. v1.3 (sign in with Google) is Phase 10. Notes
+marked *as built* record where the implementation differs from the original text.
 
 ### Revision history
 
@@ -14,6 +14,7 @@ implementation differs from the original text.
 | 1.0 | Single business, any logged-in user can do everything. |
 | 1.1 | Online app hosting many businesses: shared tables with `business_id` plus PostgreSQL row-level security; three roles (system admin, business admin, user); users can belong to several businesses; email invitations and password reset; business suspension. Phase 5 is split into 5a–5c. Changed sections: §1, §2, §3, §4, §5.2, §5.4 (new), §6.3, §6.4 (new), §7, §8, §9, §10, §11, §12. |
 | 1.2 | Fiscal year and year end, replacing stretch goal "period close": a per-business fiscal year-end month, a designated Retained Earnings account, a **computed** year-end close (reports split equity into retained earnings and current-year net income; no closing entries are posted), and a **lock date** that rejects postings into closed periods (R11). New Phase 9 after Phase 8. Changed sections: §1, §5.2, §5.3, §5.4, §5.5 (new), §6.5 (new), §7.3, §7.4, §7.5, §7.7, §8, §9, §10, §11, §12. |
+| 1.3 | Sign in with Google (OpenID Connect, authorization code flow with PKCE, completed by the back end). A Google account is linked to a user on purpose (when accepting an invitation, or from My account with the current password) and matched only by Google's subject id, never by email. Users may sign in with a password, Google, or both. Off unless configured. New Phase 10. Changed sections: §1.2, §3, §5.4, §6.7 (new), §7, §8.1, §9, §10, §12. |
 
 ---
 
@@ -47,7 +48,8 @@ This is also a **portfolio project**. The code should show modern, production-qu
 - Self-service sign-up (system admins onboard businesses)
 - Permissions finer than the three roles (e.g. a read-only role; see §11)
 - System admins reading a business's books (they manage businesses and users only)
-- Single sign-on, multi-factor authentication, changing a user's email address
+- Single sign-on other than Google sign-in (v1.3, §5.4), multi-factor authentication, changing a user's email
+  address
 - Closing entries posted to the journal (the year-end close is computed in reports, §5.5)
 - Monthly or other sub-year periods; the lock date is a single date, not a period table
 
@@ -81,7 +83,7 @@ Read this section before writing any code.
 | Database | PostgreSQL 16+ | Row-level security for business isolation (§6.4) |
 | Migrations | Flyway | `src/main/resources/db/migration` |
 | API docs | springdoc-openapi | Swagger UI at `/swagger-ui.html` |
-| Auth | Spring Security + JWT | Stateless; BCrypt password hashing. JWTs are signed and verified with `spring-boot-starter-oauth2-resource-server` (Nimbus JOSE), HS256 |
+| Auth | Spring Security + JWT | Stateless; BCrypt password hashing. JWTs are signed and verified with `spring-boot-starter-oauth2-resource-server` (Nimbus JOSE), HS256. *(v1.3)* Google sign-in uses the same Nimbus library to check Google's ID tokens and Spring's `RestClient` for the code exchange: no new dependency, no Google JavaScript in the front end |
 | Email | `spring-boot-starter-mail` (SMTP) | Invitations and password reset. Local development uses **Mailpit** (`axllent/mailpit`) in Compose to catch outgoing mail; tests use a fake sender |
 | Language (front end) | TypeScript (strict mode) | |
 | UI framework | React 18+ with Vite | As built: React 19, Vite 8 |
@@ -196,8 +198,8 @@ be dated after the lock date. The default date (today) normally is.
 
 **Business.** A set of books: its own chart of accounts, journal and reports. Status is `ACTIVE` or `SUSPENDED`.
 
-**User.** A person with one login (email + password). Status:
-- `INVITED`: invited by email but has not set a password yet.
+**User.** A person with one login: an email, plus a password, a linked Google account (v1.3), or both. Status:
+- `INVITED`: invited by email but has not accepted yet (no password, no Google account).
 - `ACTIVE`
 - `DEACTIVATED`: a system admin switched the user off everywhere.
 
@@ -247,6 +249,43 @@ Onboarding and passwords:
     so an expired bootstrap link is fixed by restarting.
   - No password ever appears in configuration, migrations or logs.
   - The `dev` profile seeds a ready-to-use system admin instead.
+
+**Sign in with Google** *(v1.3)*. Optional: it is on only when a Google OAuth client id and secret are configured
+(`LEDGER_GOOGLE_CLIENT_ID`, `LEDGER_GOOGLE_CLIENT_SECRET`). Off, every Google endpoint answers 404 and the front end
+shows no Google buttons.
+- **Flow.** OpenID Connect authorization code flow with PKCE, completed by the back end:
+  1. The front end creates a random `state`, `nonce` and PKCE verifier, keeps them in `sessionStorage`, and sends the
+     browser to Google (scopes `openid email profile`).
+  2. Google redirects back to `${LEDGER_APP_BASE_URL}/auth/google/callback?code=…&state=…`. The page checks `state`,
+     removes the code from the address bar, and posts `{code, codeVerifier, nonce}` to the API.
+  3. The back end exchanges the code at Google's token endpoint with the client secret. It checks the returned ID
+     token's signature against Google's published keys, `iss` (Google), `aud` (our client id), `exp`, `nonce`, and
+     that `email_verified` is true.
+  4. The user is found by the token's `sub` (Google's permanent account id), and the response is the same as a
+     password login.
+- **Why this flow.** No Google script runs in our pages (the session token lives in `sessionStorage` on our origin),
+  so the page security headers stay as they are. The client secret never reaches the browser.
+- **Linking is deliberate; email is never used to match.** A Google account can stay "verified" for an address its
+  owner no longer controls. A Google account is linked only:
+  - when an invited user accepts with "Continue with Google" instead of choosing a password (the invitation link
+    proves they control the invited mailbox), or
+  - by a signed-in user from My account ("Connect Google"), with their current password.
+
+  Signing in with a Google account that no user has linked is 401 `google-not-linked`, which tells the person to sign
+  in with their password and connect Google first. The lookup is by Google id, so this reveals nothing about which
+  emails have accounts. The user's email in Ledger never changes to match Google's.
+
+| # | Rule | Enforced In |
+|---|---|---|
+| A8 | Every `ACTIVE` user can sign in: they have a password, a linked Google account, or both. | Service + DB `CHECK` |
+| A9 | A Google account is linked to at most one user. Linking one that is already linked → **409** `google-already-linked`. | Service + DB `UNIQUE` |
+| A10 | Connecting or disconnecting Google needs the current password (422 `wrong-password`), so a stolen session token can't attach another Google account. A user without a password can't disconnect (422 `last-sign-in-method`); they set a password first through "Forgot password". | Service |
+| A11 | Disconnecting Google invalidates every earlier token, like a password change (A7), and returns a new one. Deactivation blocks Google sign-in like any other sign-in. | Service |
+
+- A user without a password can't use "change password" (422 `no-password`); "Forgot password" sets their first one.
+- Reactivating a deactivated user returns them to `ACTIVE` if they have a password or a linked Google account, else
+  to `INVITED`.
+- System admins may link Google too. A6 is unaffected.
 
 ### 5.5 Fiscal Year and Year End *(new in v1.2)*
 
@@ -595,6 +634,20 @@ fiscal year, so the demo shows prior-year income in retained earnings.
   decides it.
 - The year-end split (§5.5) treats a `DRAWS` account like revenue and expense in the same single query.
 
+### 6.7 Google Sign-In (V11) *(new in v1.3)*
+
+```sql
+-- V11__google_sign_in.sql
+ALTER TABLE app_user
+    ADD COLUMN google_subject VARCHAR(255),   -- the ID token's `sub`; NULL = not linked
+    ADD CONSTRAINT app_user_google_subject_key UNIQUE (google_subject),                       -- A9
+    DROP CONSTRAINT app_user_active_has_password,
+    ADD CONSTRAINT app_user_active_can_sign_in                                               -- A8
+        CHECK (status <> 'ACTIVE' OR password_hash IS NOT NULL OR google_subject IS NOT NULL);
+```
+
+No dev seed change: a linked Google account can't be used without a real Google client.
+
 ---
 
 ## 7. REST API
@@ -603,9 +656,9 @@ fiscal year, so the demo shows prior-year income in retained earnings.
 - JSON only. Money is sent as **strings** (`"1250.00"`) so precision is never lost in JSON number parsing.
 - Dates use ISO-8601 (`"2026-11-20"`).
 - **Authentication.**
-  - All endpoints except `/auth/login`, `/auth/activate` (and `/check`), `/auth/forgot-password` and
-    `/auth/reset-password` (and `/check`) require
-    `Authorization: Bearer <jwt>`.
+  - All endpoints except `/auth/login`, `/auth/activate` (and `/check`), `/auth/forgot-password`,
+    `/auth/reset-password` (and `/check`), and *(v1.3)* `/auth/providers`, `/auth/google/login` and
+    `/auth/activate/google` require `Authorization: Bearer <jwt>`.
   - The JWT holds only the user id (`sub`), `iat`, `exp` and `cv`, the user's `credentials_changed_at` in epoch
     milliseconds. *(As built: A7 compares `cv` with the stored value instead of comparing `iat`, whose one-second
     precision could accept a token issued in the same second as a password change.)* Expiry is configurable
@@ -622,9 +675,18 @@ fiscal year, so the demo shows prior-year income in retained earnings.
 | Method | Path | Description |
 |---|---|---|
 | POST | `/auth/login` | `{email, password}` → `{token, expiresAt, user, businesses}`. Any failure (wrong password, unknown, invited or deactivated user) is the same 401 |
-| GET | `/auth/me` | `{user, businesses}`. `user` = `{id, email, displayName, systemAdmin}`; `businesses` = the user's active memberships: `[{id, name, status, role}]` |
+| GET | `/auth/me` | `{user, businesses}`. `user` = `{id, email, displayName, systemAdmin, hasPassword, googleConnected}` (the last two *v1.3*); `businesses` = the user's active memberships: `[{id, name, status, role}]` |
 | PUT | `/auth/me` | `{displayName}` |
-| POST | `/auth/change-password` | `{currentPassword, newPassword}`; invalidates earlier tokens and returns a new `{token, expiresAt}`. Wrong current password → 422 `wrong-password`; new password breaking the rules → 422 `invalid-password` |
+| POST | `/auth/change-password` | `{currentPassword, newPassword}`; invalidates earlier tokens and returns a new `{token, expiresAt}`. Wrong current password → 422 `wrong-password`; new password breaking the rules → 422 `invalid-password`; *(v1.3)* user has no password → 422 `no-password` |
+| GET | `/auth/providers` | *(v1.3)* Public. `{google: {clientId, authorizationUri, redirectUri}}`, or `{google: null}` when Google sign-in is not configured |
+| POST | `/auth/google/login` | *(v1.3)* Public. `{code, codeVerifier, nonce}` → same as login. 401 `google-not-linked` (no user has linked this Google account), 401 `google-sign-in-failed` (code exchange or ID token check failed, or email not verified), 401 `invalid-credentials` (linked user not `ACTIVE`) |
+| POST | `/auth/activate/google` | *(v1.3)* Public. `{token, displayName, code, codeVerifier, nonce}` → same as login. Accepts the invitation with Google instead of a password: links the Google account and makes the user `ACTIVE`. Bad invitation token → 422 `invalid-token`; Google account already linked → 409 `google-already-linked` |
+| POST | `/auth/google/connect` | *(v1.3)* `{code, codeVerifier, nonce, currentPassword}` → `{user, businesses}`. 422 `wrong-password`; 409 `google-already-linked` (also when the user already has one linked) |
+| POST | `/auth/google/disconnect` | *(v1.3)* `{currentPassword}` → new `{token, expiresAt}`; earlier tokens stop working. 422 `wrong-password`, `last-sign-in-method` |
+
+*(v1.3)* With Google sign-in off, the four Google endpoints answer 404 `google-disabled`. The redirect URI is always
+`${LEDGER_APP_BASE_URL}/auth/google/callback`, from configuration, never from the request. Codes and Google tokens
+are never logged.
 | POST | `/auth/activate` | `{token, displayName, password}` → same as login. Expired, used or unknown token → 422 `invalid-token` |
 | POST | `/auth/activate/check` | `{token}` → `{email, displayName}` (the name the inviter typed, to pre-fill the form) without using the link up. Same 422 `invalid-token` as activating |
 | POST | `/auth/forgot-password` | `{email}` → always 202 with no body |
@@ -742,9 +804,9 @@ All paths below are under `/admin` and need a system admin (else 403). None of t
 | GET | `/admin/businesses/{id}/members` | Member list, as §7.5 |
 | POST | `/admin/businesses/{id}/admins` | Add a business admin `{email, displayName}` (lockout repair) → 200 with the member. An existing member is promoted and reactivated |
 | POST | `/admin/businesses/{id}/members/{userId}/resend-invitation` | As §7.5 *(Phase 5c)* |
-| GET | `/admin/users` | List all users: `[{id, email, displayName, status, systemAdmin, businessCount}]`. Filters: `status`, `systemAdmin`, `q` |
+| GET | `/admin/users` | List all users: `[{id, email, displayName, status, systemAdmin, businessCount, googleConnected}]` (`googleConnected` *v1.3*). Filters: `status`, `systemAdmin`, `q` |
 | POST | `/admin/users/{id}/deactivate` | Deactivate globally (A4, A5) |
-| POST | `/admin/users/{id}/activate` | Back to `ACTIVE` (or `INVITED` if it never set a password) |
+| POST | `/admin/users/{id}/activate` | Back to `ACTIVE` (or `INVITED` if it never set a password or linked Google) |
 | POST | `/admin/users/{id}/resend-invitation` | New activation link for any `INVITED` user, including an invited system admin; 409 otherwise *(added when built: otherwise an invited system admin whose link expired could not be repaired)* |
 | POST | `/admin/system-admins` | Invite a system admin `{email, displayName}`. Existing email → 409 (A6) |
 
@@ -754,11 +816,11 @@ All paths below are under `/admin` and need a system admin (else 403). None of t
 |---|---|
 | 200 / 201 / 202 / 204 | Success / created (with `Location` header) / accepted (forgot password) / no content |
 | 400 | Malformed JSON, bad parameter types |
-| 401 | Missing, invalid or expired token; token issued before a password change; user deactivated |
+| 401 | Missing, invalid or expired token; token issued before a password change; user deactivated; *(v1.3)* `google-not-linked`, `google-sign-in-failed` |
 | 403 | Authenticated but not allowed: business suspended (A2), user calling a business-admin endpoint, non-system-admin calling `/admin` |
-| 404 | Resource not found, **or** a business the caller is not an active member of (A1). A system admin calling a business data endpoint also gets 404 |
-| 409 | Conflict: duplicate account code, entry already reversed, already a member, last business admin (A4), last system admin (A5) |
-| 422 | Business-rule violation (R1–R6, R10, R11 `period-locked`, R12 `date-too-far-ahead` with `latestDate`), invalid or expired email token, invalid year-end settings (`retained-earnings-not-equity`, `lock-date-in-future`), `invalid-subtype` |
+| 404 | Resource not found, **or** a business the caller is not an active member of (A1). A system admin calling a business data endpoint also gets 404. *(v1.3)* `google-disabled` |
+| 409 | Conflict: duplicate account code, entry already reversed, already a member, last business admin (A4), last system admin (A5), *(v1.3)* `google-already-linked` (A9) |
+| 422 | Business-rule violation (R1–R6, R10, R11 `period-locked`, R12 `date-too-far-ahead` with `latestDate`), invalid or expired email token, invalid year-end settings (`retained-earnings-not-equity`, `lock-date-in-future`), `invalid-subtype`, *(v1.3)* `no-password`, `last-sign-in-method` |
 
 ---
 
@@ -768,10 +830,11 @@ All paths below are under `/admin` and need a system admin (else 403). None of t
 
 | Route | Page |
 |---|---|
-| `/login` | Login form, with a "Forgot password?" link |
+| `/login` | Login form, with a "Forgot password?" link. *(v1.3)* "Sign in with Google" when configured |
 | `/forgot-password` | Email form; always shows "If an account exists, we sent a link" |
 | `/reset-password?token=` | New password form |
-| `/activate?token=` | Set display name and password |
+| `/activate?token=` | Set display name and password. *(v1.3)* Or "Continue with Google" instead of a password |
+| `/auth/google/callback` | *(v1.3)* Where Google sends the browser back. Finishes a sign-in, an activation, or a connect (which asks for the current password here, so it never has to survive the redirect) |
 | `/` | After login: business picker. With one business, go straight to it; system admins go to `/admin` |
 | `/b/:businessId` | Dashboard: cash balance, month-to-date revenue/expense, 10 most recent entries |
 | `/b/:businessId/accounts` | Chart of accounts table grouped by type; create/edit dialog; activate/deactivate |
@@ -786,7 +849,7 @@ All paths below are under `/admin` and need a system admin (else 403). None of t
 | `/b/:businessId/settings` | *(v1.2)* Fiscal year-end month, Retained Earnings account (EQUITY accounts only), lock date with a "Lock through end of last fiscal year" shortcut and who last changed it. Editable by business admins, read-only for users. Warns that changing the month or account re-splits equity on all reports |
 | `/admin/businesses`, `/admin/businesses/:id` | Business list, onboarding form, suspend/reactivate, members, add admin |
 | `/admin/users` | User list, deactivate/reactivate, invite system admin |
-| `/account` | Own display name and password |
+| `/account` | Own display name and password. *(v1.3)* Sign-in methods: connect or disconnect Google |
 
 ### 8.2 Journal Entry Form (key UX)
 - Dynamic rows: account picker (searchable, active accounts only), debit, credit, memo.
@@ -825,7 +888,7 @@ All paths below are under `/admin` and need a system admin (else 403). None of t
 | Level | Tooling | Must Cover |
 |---|---|---|
 | Unit | JUnit 5, AssertJ, Mockito | Every posting rule R1–R11; balance math by account type; report calculations; `fyStart` for every year-end month, leap days and year boundaries; token generation and expiry |
-| Integration | Spring Boot Test + Testcontainers (PostgreSQL) | Each REST endpoint (happy path and errors); DB triggers reject bad raw SQL; auth required; **isolation** (below); access rules A1–A7; invitation and reset flows using a fake mail sender that records sent messages |
+| Integration | Spring Boot Test + Testcontainers (PostgreSQL) | Each REST endpoint (happy path and errors); DB triggers reject bad raw SQL; auth required; **isolation** (below); access rules A1–A11; invitation and reset flows using a fake mail sender that records sent messages; *(v1.3)* Google sign-in, activation, connect and disconnect with a fake Google client, and the real client's code exchange and ID token checks against a local stub server |
 | Front-end | Vitest + React Testing Library | Journal form balancing logic; money formatting |
 | End-to-end | Playwright | Log in → create account → post entry → see it in the trial balance → reverse it → balances return to prior values. Plus: system admin onboards a business → invitation link (read from Mailpit's API) → activate → log in to that business |
 
@@ -1030,6 +1093,30 @@ Complete in order. Each phase ends with passing tests and a commit.
   - The JaCoCo rule now enforces 80% line coverage on `business` and `auth` as well as `journal` and `report`, as §9
     asks from Phase 5 on.
 
+### Phase 10 — Sign in with Google *(v1.3)*
+- **Schema:** V11 (§6.7).
+- **Back end (`auth`):**
+  - `GoogleProperties` (`ledger.google.*`): client id and secret (both or neither, else startup fails), Google's
+    endpoints with defaults.
+  - `GoogleIdentityClient` (interface) and `HttpGoogleIdentityClient`: code exchange, ID token checks (§5.4).
+  - `AuthService`: Google login, activation, connect, disconnect, `no-password`; `AppUser.reactivate` counts a linked
+    Google account. Endpoints in §7.1; `UserResponse` and the admin user list gain the new fields.
+  - `docker-compose.yml` and `application.yml` pass `LEDGER_GOOGLE_CLIENT_ID` and `LEDGER_GOOGLE_CLIENT_SECRET`
+    (empty by default, so Compose, CI and the end-to-end tests run with Google off).
+- **Front end:** a pure, unit-tested module for `state`, `nonce`, PKCE and the Google URL; the callback page; Google
+  buttons on login and activation; sign-in methods on My account; a Google badge on the admin user list.
+- **Done when:**
+  - Integration tests (fake Google client) cover A8–A11: login linked / not linked / deactivated / invited; activation
+    with Google, also with a used link; connect with a wrong password or an already-linked Google account; disconnect
+    as the last method and the old token rejected afterwards; `no-password`; reactivating a Google-only user; every
+    Google endpoint 404 when off; the V11 `CHECK` and `UNIQUE`, also for the table owner.
+  - The real client is tested against a local stub of Google's token and key endpoints: a good token, and each of
+    wrong `aud`, wrong `iss`, wrong `nonce`, expired, unverified email, bad signature, token endpoint error.
+  - Front-end unit tests cover the PKCE challenge (RFC 7636 example), `state` checks and the new pages.
+  - Coverage stays at 80% or more in `auth`.
+  - The owner signs in with a real Google client on localhost (manual; not possible in CI).
+- *As built:* all of the above passed; the owner's real sign-in on localhost worked on 2026-12-14.
+
 ---
 
 ## 11. Stretch Goals (after v1)
@@ -1067,4 +1154,6 @@ Pick one or two. Each adds a résumé-relevant skill.
 | Email invitation links, no temporary passwords | Passwords are never emailed or chosen by anyone except the user |
 | 404 for other businesses' ids | Doesn't reveal which business ids exist |
 | Computed year-end close, no closing entries *(v1.2)* | Matches "no stored balances": reports split equity at the fiscal year start on the fly, so income statements for past years stay intact, back-dated postings need no re-closing, and nothing special-cases a "closing" entry kind. QuickBooks and Xero work the same way |
+| Google sign-in by code flow + PKCE, finished on the back end *(v1.3)* | No third-party script runs on the origin that holds the session token; the client secret stays on the server; `state`, `nonce` and PKCE stop login CSRF and code or token replay |
+| Google accounts linked on purpose, matched by `sub`, never by email *(v1.3)* | A Google account can stay "verified" for an address its owner has lost; linking by invitation link or current password ties it to someone who proved control of the Ledger account |
 | Lock date checked inside the entry-numbering trigger *(v1.2)* | The business row lock that serializes numbering also serializes posting against lock changes, so no posting slips into a period locked by an earlier commit |

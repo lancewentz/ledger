@@ -254,6 +254,34 @@ class AuthApiTests {
 		login(email, TestAuth.PASSWORD).andExpect(status().isOk());
 	}
 
+	// --- Google sign-in switched off (the default; GoogleSignInApiTests covers it on) ------------------------------------
+
+	@Test
+	void withGoogleNotConfiguredProvidersSayNoneAndEveryGoogleEndpointIs404() throws Exception {
+		mvc.perform(get(AUTH + "/providers"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.google").isEmpty());
+
+		var code = "{\"code\": \"c\", \"codeVerifier\": \"v\", \"nonce\": \"n\"";
+		var token = TestAuth.token(context, userId);
+		for (var call : new String[][] { { "/google/login", code + "}" },
+				{ "/activate/google", code + ", \"token\": \"t\", \"displayName\": \"D\"}" },
+				{ "/google/connect", code + ", \"currentPassword\": \"" + TestAuth.PASSWORD + "\"}" },
+				{ "/google/disconnect", "{\"currentPassword\": \"" + TestAuth.PASSWORD + "\"}" } }) {
+			mvc.perform(post(AUTH + call[0]).with(TestAuth.bearer(token)).contentType(MediaType.APPLICATION_JSON)
+					.content(call[1]))
+				.andExpect(status().isNotFound())
+				.andExpect(jsonPath("$.type").value(PROBLEMS + "google-disabled"));
+		}
+	}
+
+	@Test
+	void meListsTheSignInMethods() throws Exception {
+		TestAuth.mvcAs(context, userId).perform(get(AUTH + "/me"))
+			.andExpect(jsonPath("$.user.hasPassword").value(true))
+			.andExpect(jsonPath("$.user.googleConnected").value(false));
+	}
+
 	// --- helpers -----------------------------------------------------------------------------------------------------
 
 	private ResultActions login(String email, String password) throws Exception {

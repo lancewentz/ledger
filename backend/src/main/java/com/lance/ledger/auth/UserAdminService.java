@@ -26,7 +26,7 @@ public class UserAdminService {
 
 	/** One row of the system-admin user list. {@code businessCount} counts active memberships. */
 	public record UserSummary(Long id, String email, String displayName, UserStatus status, boolean systemAdmin,
-			long businessCount) {
+			long businessCount, boolean googleConnected) {
 	}
 
 	static final String SYSTEM_ADMIN_ROLE = "system administrator";
@@ -107,7 +107,7 @@ public class UserAdminService {
 
 	private static UserSummary summary(AppUser user, Map<Long, Long> businessCounts) {
 		return new UserSummary(user.getId(), user.getEmail(), user.getDisplayName(), user.getStatus(),
-				user.isSystemAdmin(), businessCounts.getOrDefault(user.getId(), 0L));
+				user.isSystemAdmin(), businessCounts.getOrDefault(user.getId(), 0L), user.isGoogleConnected());
 	}
 
 	private Map<Long, Long> businessCounts(List<Long> userIds) {

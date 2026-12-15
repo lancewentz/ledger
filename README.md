@@ -45,6 +45,9 @@ Screenshots show the demo data that `docker compose up` loads.
 - **Accounts by email.** People are invited by email and set their own password through a one-time link; forgotten
   passwords are reset the same way. Stateless JWT login, BCrypt passwords; deactivating a user or changing a password
   takes effect on the very next request.
+- **Sign in with Google (optional).** OpenID Connect code flow with PKCE, finished on the server, with no Google
+  script in the page. A Google account is linked on purpose (when accepting an invitation, or from My account with
+  the password) and matched by Google's account id, never by email.
 - **Reports.** General ledger with running balances, trial balance, balance sheet and income statement (with a
   revenue-and-expenses-by-fiscal-year chart), computed live from the posted lines. The dashboard's cash figure sums
   the accounts marked as cash or bank, never guessing from account names.
@@ -73,7 +76,7 @@ Screenshots show the demo data that `docker compose up` loads.
 | Language | Java 21 (LTS) |
 | Framework | Spring Boot 4 (Web MVC, Data JPA, Security, Validation, Mail) |
 | Build | Maven (wrapper) |
-| Security | Spring Security, JWT (HS256, OAuth2 resource server), BCrypt password hashing |
+| Security | Spring Security, JWT (HS256, OAuth2 resource server), BCrypt password hashing, optional Google sign-in (OpenID Connect) |
 | Email | Spring Boot Mail (SMTP); Mailpit for local development |
 | API docs | springdoc-openapi (Swagger UI) |
 
@@ -180,6 +183,29 @@ Without the `dev` profile the database starts empty. Set `LEDGER_BOOTSTRAP_ADMIN
 admin invited by email at startup. Set `LEDGER_JWT_SECRET` (at least 32 bytes) anywhere shared or deployed; without
 it, login tokens stop working whenever the app restarts.
 
+### Sign in with Google (optional)
+
+Off unless configured. To turn it on locally:
+
+1. In the [Google Cloud console](https://console.cloud.google.com), create a project. Under **Google Auth Platform**,
+   set the app name and support email, choose audience **External**, and while the app is in **Testing** add your
+   Google account as a test user.
+2. Under **Clients**, create an OAuth client of type **Web application** with these authorized redirect URIs:
+   - `http://localhost:3000/auth/google/callback` (Docker Compose)
+   - `http://localhost:5173/auth/google/callback` (`npm run dev`)
+
+   The redirect URI the app uses is always `${LEDGER_APP_BASE_URL}/auth/google/callback`.
+3. Put the client id and secret in a `.env` file at the repository root (git-ignored; Compose reads it):
+   ```
+   LEDGER_GOOGLE_CLIENT_ID=....apps.googleusercontent.com
+   LEDGER_GOOGLE_CLIENT_SECRET=...
+   ```
+   For `./mvnw spring-boot:run`, set the same two environment variables instead.
+4. Restart the back end (`docker compose up -d --build --wait`). The sign-in page now shows "Sign in with Google".
+
+A Google account works only once it is linked: accept an invitation with "Continue with Google", or sign in with your
+password and choose **Connect Google** on the account page. The demo logins can do the latter.
+
 ### Running tests
 ```bash
 # Back end: unit + integration tests and the coverage check (Docker must be running for Testcontainers)
@@ -213,6 +239,7 @@ The project is being built in phases (details in [`DESIGN.md`](DESIGN.md) §10).
   sheet and trial balance show prior years' income in retained earnings and only this year's as current net income,
   computed live with no closing entries. A lock date that a business admin can move rejects postings into closed
   periods, in the service and in the database.
+- [x] Phase 10: sign in with Google (optional, linked on purpose, matched by Google account id)
 - [ ] Phase 8: deploy to AWS (on hold)
 
 Possible next steps after that: bank CSV import and reconciliation, an audit event log, report export.

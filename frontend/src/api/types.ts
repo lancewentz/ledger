@@ -29,6 +29,9 @@ export interface User {
   email: string
   displayName: string
   systemAdmin: boolean
+  /** Sign-in methods (v1.3); every active user has at least one. */
+  hasPassword: boolean
+  googleConnected: boolean
 }
 
 export interface MyBusiness {
@@ -57,6 +60,25 @@ export interface LinkCheckResponse {
 export interface TokenResponse {
   token: string
   expiresAt: Instant
+}
+
+/** `GET /auth/providers` (v1.3): `google` is null when Google sign-in is not configured. */
+export interface ProvidersResponse {
+  google: GoogleProvider | null
+}
+
+export interface GoogleProvider {
+  clientId: string
+  authorizationUri: string
+  /** Must be sent to Google exactly as given: the back end uses the same one for the code exchange. */
+  redirectUri: string
+}
+
+/** What the Google callback page posts: the code from Google, plus the PKCE verifier and nonce it created. */
+export interface GoogleCode {
+  code: string
+  codeVerifier: string
+  nonce: string
 }
 
 // ---- Accounts (§7.2)
@@ -293,4 +315,5 @@ export interface UserSummary {
   status: UserStatus
   systemAdmin: boolean
   businessCount: number
+  googleConnected: boolean
 }

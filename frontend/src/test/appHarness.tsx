@@ -39,7 +39,14 @@ export function renderApp(path: string) {
 }
 
 export const demoMe: MeResponse = {
-  user: { id: 1, email: 'demo@ledger.local', displayName: 'Demo User', systemAdmin: false },
+  user: {
+    id: 1,
+    email: 'demo@ledger.local',
+    displayName: 'Demo User',
+    systemAdmin: false,
+    hasPassword: true,
+    googleConnected: false,
+  },
   businesses: [{ id: 7, name: 'Demo Company', status: 'ACTIVE', role: 'BUSINESS_ADMIN' }],
 }
 

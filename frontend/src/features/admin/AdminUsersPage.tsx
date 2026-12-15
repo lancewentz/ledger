@@ -136,7 +136,8 @@ export function AdminUsersPage() {
                 {users.data.content.map((u) => (
                   <tr key={u.id} className={u.status === 'DEACTIVATED' ? 'text-slate-400' : undefined}>
                     <td className={`${td} font-medium`}>
-                      {u.displayName} {u.systemAdmin && <Badge tone="teal">System admin</Badge>}
+                      {u.displayName} {u.systemAdmin && <Badge tone="teal">System admin</Badge>}{' '}
+                    {u.googleConnected && <Badge>Google</Badge>}
                     </td>
                     <td className={td}>{u.email}</td>
                     <td className={td}>

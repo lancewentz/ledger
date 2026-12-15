@@ -43,6 +43,9 @@ services:
       # Unset = a random signing key per start (logins end when the container restarts).
       LEDGER_JWT_SECRET: ${LEDGER_JWT_SECRET:-}
       LEDGER_BOOTSTRAP_ADMIN_EMAIL: ${LEDGER_BOOTSTRAP_ADMIN_EMAIL:-}
+      # Sign in with Google (DESIGN.md §5.4): set both, e.g. in a git-ignored .env, to turn it on. Unset = off.
+      LEDGER_GOOGLE_CLIENT_ID: ${LEDGER_GOOGLE_CLIENT_ID:-}
+      LEDGER_GOOGLE_CLIENT_SECRET: ${LEDGER_GOOGLE_CLIENT_SECRET:-}
     # Published on 8081 so a back end started with ./mvnw can still use 8080. Swagger UI: http://localhost:8081/swagger-ui.html
     ports:
       - "${LEDGER_API_PORT:-8081}:8080"

@@ -12,6 +12,7 @@ import type {
   Business,
   BusinessSettings,
   BusinessCreateRequest,
+  GoogleCode,
   IncomeStatement,
   InviteRequest,
   IsoDate,
@@ -24,6 +25,7 @@ import type {
   Member,
   MembershipRole,
   PageResponse,
+  ProvidersResponse,
   ReverseRequest,
   SettingsRequest,
   TokenResponse,
@@ -49,6 +51,15 @@ export const authApi = {
   forgotPassword: (email: string) => request<void>('/auth/forgot-password', { method: 'POST', body: { email } }),
   resetPassword: (token: string, password: string) =>
     request<void>('/auth/reset-password', { method: 'POST', body: { token, password } }),
+  // Sign in with Google (v1.3, DESIGN.md §5.4)
+  providers: () => request<ProvidersResponse>('/auth/providers'),
+  googleLogin: (google: GoogleCode) => request<LoginResponse>('/auth/google/login', { method: 'POST', body: google }),
+  activateWithGoogle: (token: string, displayName: string, google: GoogleCode) =>
+    request<LoginResponse>('/auth/activate/google', { method: 'POST', body: { token, displayName, ...google } }),
+  connectGoogle: (google: GoogleCode, currentPassword: string) =>
+    request<MeResponse>('/auth/google/connect', { method: 'POST', body: { ...google, currentPassword } }),
+  disconnectGoogle: (currentPassword: string) =>
+    request<TokenResponse>('/auth/google/disconnect', { method: 'POST', body: { currentPassword } }),
 }
 
 export interface AccountFilter extends Query {

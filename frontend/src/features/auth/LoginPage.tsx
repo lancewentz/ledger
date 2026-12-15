@@ -10,6 +10,7 @@ import { errorMessage } from '../../components/errors'
 import { Button, Notice, PasswordField, TextField } from '../../components/ui'
 import { useAuth, type SessionEndReason } from './AuthContext'
 import { AuthCard } from './AuthCard'
+import { GoogleButton, OrDivider, useGoogleProvider } from './GoogleButton'
 
 const schema = z.object({
   email: z.string().trim().min(1, 'Enter your email.'),
@@ -37,6 +38,7 @@ export function LoginPage() {
     mutationFn: (v: Values) => authApi.login(v.email, v.password),
     onSuccess: signIn,
   })
+  const google = useGoogleProvider()
 
   if (state.status === 'authenticated') {
     const { from, forUser } = locationState
@@ -79,6 +81,14 @@ export function LoginPage() {
           </Link>
         </p>
       </form>
+      {google && (
+        <div className="mt-4 space-y-4">
+          <OrDivider />
+          <GoogleButton provider={google} intent={{ kind: 'login' }} className="w-full">
+            Sign in with Google
+          </GoogleButton>
+        </div>
+      )}
     </AuthCard>
   )
 }

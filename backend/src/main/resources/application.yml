@@ -38,6 +38,11 @@ ledger:
     from: ${LEDGER_MAIL_FROM:Ledger <no-reply@ledger.local>}
     # The front end; links in emails point here.
     app-base-url: ${LEDGER_APP_BASE_URL:http://localhost:5173}
+  google:
+    # Sign in with Google (DESIGN.md §5.4): on only when both are set. Redirect URI to register with Google:
+    # <app-base-url>/auth/google/callback.
+    client-id: ${LEDGER_GOOGLE_CLIENT_ID:}
+    client-secret: ${LEDGER_GOOGLE_CLIENT_SECRET:}
   bootstrap:
     # When set and the installation has no system admin, this email is invited as the first one at startup.
     admin-email: ${LEDGER_BOOTSTRAP_ADMIN_EMAIL:}

@@ -33,6 +33,10 @@ public class AppUser {
 	@Column(name = "password_hash", length = 100)
 	private String passwordHash;
 
+	/** The linked Google account's ID token {@code sub} (v1.3, A9), or null. Never matched by email. */
+	@Column(name = "google_subject", length = 255)
+	private String googleSubject;
+
 	@Column(name = "display_name", nullable = false, length = 100)
 	private String displayName;
 
@@ -83,6 +87,24 @@ public class AppUser {
 		changePassword(passwordHash, now);
 	}
 
+	/** An invited user accepts with Google instead of a password (v1.3): links the account and becomes ACTIVE. */
+	void activateWithGoogle(String displayName, String googleSubject, Instant now) {
+		this.displayName = displayName;
+		this.googleSubject = googleSubject;
+		this.status = UserStatus.ACTIVE;
+		this.credentialsChangedAt = now.truncatedTo(ChronoUnit.MILLIS);
+	}
+
+	void linkGoogle(String googleSubject) {
+		this.googleSubject = googleSubject;
+	}
+
+	/** Unlinks Google and invalidates every token issued before (A11). */
+	void unlinkGoogle(Instant now) {
+		this.googleSubject = null;
+		this.credentialsChangedAt = now.truncatedTo(ChronoUnit.MILLIS);
+	}
+
 	void rename(String displayName) {
 		this.displayName = displayName;
 	}
@@ -91,9 +113,17 @@ public class AppUser {
 		this.status = UserStatus.DEACTIVATED;
 	}
 
-	/** Back to ACTIVE, or to INVITED if the user never set a password. */
+	/** Back to ACTIVE, or to INVITED if the user has no way to sign in (no password, no Google account). */
 	void reactivate() {
-		this.status = passwordHash == null ? UserStatus.INVITED : UserStatus.ACTIVE;
+		this.status = hasPassword() || isGoogleConnected() ? UserStatus.ACTIVE : UserStatus.INVITED;
+	}
+
+	public boolean hasPassword() {
+		return passwordHash != null;
+	}
+
+	public boolean isGoogleConnected() {
+		return googleSubject != null;
 	}
 
 	public Long getId() {

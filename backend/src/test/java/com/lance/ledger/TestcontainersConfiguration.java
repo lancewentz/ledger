@@ -7,9 +7,13 @@ import org.springframework.context.annotation.Primary;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
+import com.lance.ledger.auth.FakeGoogleIdentityClient;
 import com.lance.ledger.auth.RecordingMailer;
 
-/** Test infrastructure shared by every integration test: a real PostgreSQL, and a fake mail sender instead of SMTP. */
+/**
+ * Test infrastructure shared by every integration test: a real PostgreSQL, a fake mail sender instead of SMTP, and a
+ * fake Google client.
+ */
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfiguration {
 
@@ -25,6 +29,13 @@ public class TestcontainersConfiguration {
 	@Primary
 	RecordingMailer recordingMailer() {
 		return new RecordingMailer();
+	}
+
+	/** Google sign-in without Google (DESIGN.md §9, v1.3): tests hand out codes for made-up Google accounts. */
+	@Bean
+	@Primary
+	FakeGoogleIdentityClient fakeGoogleIdentityClient() {
+		return new FakeGoogleIdentityClient();
 	}
 
 }

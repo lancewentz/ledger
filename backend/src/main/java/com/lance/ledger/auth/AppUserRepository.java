@@ -15,6 +15,11 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
 	/** {@code email} must already be lower-case (see {@link Emails#normalize}). */
 	Optional<AppUser> findByEmail(String email);
 
+	/** The user who linked this Google account (ID token {@code sub}), if any (v1.3). */
+	Optional<AppUser> findByGoogleSubject(String googleSubject);
+
+	boolean existsByGoogleSubject(String googleSubject);
+
 	boolean existsBySystemAdminTrueAndStatusNot(UserStatus status);
 
 	/**
