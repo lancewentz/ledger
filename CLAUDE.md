@@ -59,7 +59,8 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   with defaults that match Compose. `LEDGER_DB_PORT` changes the host port Compose publishes. `LEDGER_JWT_SECRET`
   (≥ 32 bytes) signs tokens; unset means a random key per start (logged as a warning). `LEDGER_JWT_EXPIRY` defaults
   to `8h`. Mail: `LEDGER_MAIL_HOST`/`LEDGER_MAIL_PORT` (default Mailpit `localhost:1025`), `LEDGER_MAIL_USERNAME`,
-  `LEDGER_MAIL_PASSWORD`, `LEDGER_MAIL_FROM`, `LEDGER_APP_BASE_URL` (front end; links in emails point there,
+  `LEDGER_MAIL_PASSWORD`, `LEDGER_MAIL_AUTH`/`LEDGER_MAIL_STARTTLS` (default `false`; `true` for SES),
+  `LEDGER_MAIL_FROM`, `LEDGER_APP_BASE_URL` (front end; links in emails point there,
   default `http://localhost:5173`). `LEDGER_BOOTSTRAP_ADMIN_EMAIL` (+ optional `LEDGER_BOOTSTRAP_ADMIN_NAME`) invites
   the first system admin at startup when none exists. `LEDGER_GOOGLE_CLIENT_ID` + `LEDGER_GOOGLE_CLIENT_SECRET`
   turn on Google sign-in (both or neither; startup fails on one alone); Compose passes them from a git-ignored `.env`.

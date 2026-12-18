@@ -1,0 +1,8 @@
+[Unit]
+Description=Reset the ledger demo database (dev seed reloads on start)
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/ledger/ledger-reset.sh

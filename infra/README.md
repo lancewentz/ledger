@@ -33,6 +33,23 @@ After the main apply:
   then the app can't send mail. In the SES sandbox the app can send **only** to that address.
 - `terraform output url` is the app's address. The app itself starts with the first deploy (Phase 8 step 3–4).
 
+## Deploys
+
+Every push to `main` that passes CI deploys (`.github/workflows/ci.yml`, jobs `images` and `deploy`):
+
+1. `images` builds `ledger-backend` and `ledger-frontend` for `linux/arm64` on GitHub's ARM runners and pushes them
+   to GHCR as `ghcr.io/lancewentz/ledger-<app>:<commit sha>` (and `:main`).
+2. `deploy` signs in to AWS with OIDC, then over SSM downloads `deploy/` at that commit into `/opt/ledger` and runs
+   `ledger-up.sh <sha>`, which writes `.env` from `/ledger/*` parameters, installs the reset timer and starts the
+   stack. It then waits for a demo login to work on the public URL.
+
+The job reads three repository variables (set from `terraform output` in `main/`; update them if the server is
+replaced): `AWS_DEPLOY_ROLE_ARN`, `LEDGER_INSTANCE_ID`, `LEDGER_URL`. The server pulls images anonymously, so
+both GHCR packages must be **public** (GitHub → Packages → package settings → Change visibility).
+
+The demo database resets every day at 09:00 UTC (`ledger-reset.timer`); run it now with
+`systemctl start ledger-reset` in a session on the server.
+
 ## Day to day
 
 - Shell on the server (no SSH): `aws ssm start-session --target $(terraform -chdir=infra/main output -raw instance_id)`

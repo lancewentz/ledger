@@ -23,6 +23,11 @@ spring:
     port: ${LEDGER_MAIL_PORT:1025}
     username: ${LEDGER_MAIL_USERNAME:}
     password: ${LEDGER_MAIL_PASSWORD:}
+    properties:
+      # Off for Mailpit; on for SES (port 587 needs a login and STARTTLS; see deploy/docker-compose.prod.yml).
+      "[mail.smtp.auth]": ${LEDGER_MAIL_AUTH:false}
+      "[mail.smtp.starttls.enable]": ${LEDGER_MAIL_STARTTLS:false}
+      "[mail.smtp.starttls.required]": ${LEDGER_MAIL_STARTTLS:false}
   data:
     web:
       pageable:

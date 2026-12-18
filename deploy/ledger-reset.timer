@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly ledger demo reset at 09:00 UTC (1 AM Pacific), an hour after the daily snapshot
+
+[Timer]
+OnCalendar=*-*-* 09:00:00 UTC
+# A missed run (server off at 09:00) is skipped, not caught up at boot.
+Persistent=false
+
+[Install]
+WantedBy=timers.target

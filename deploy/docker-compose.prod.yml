@@ -1,0 +1,80 @@
+# Production Compose file (DESIGN.md §10, Phase 8). On the server it is /opt/ledger/docker-compose.yml, next to an
+# .env that ledger-up.sh writes from SSM Parameter Store. Differences from the development docker-compose.yml:
+# prebuilt ARM images from GHCR, Caddy in front (the only published ports), no Mailpit (mail goes to SES), no DB or
+# API ports on the host, a memory cap on the JVM, and restart policies.
+name: ledger
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ledger
+      POSTGRES_USER: ledger
+      POSTGRES_PASSWORD: ${LEDGER_DB_PASSWORD:?}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ledger -d ledger"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    image: ghcr.io/lancewentz/ledger-backend:${LEDGER_IMAGE_TAG:?}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      LEDGER_DB_URL: jdbc:postgresql://postgres:5432/ledger
+      LEDGER_DB_PASSWORD: ${LEDGER_DB_PASSWORD:?}
+      LEDGER_MAIL_HOST: ${LEDGER_MAIL_HOST:?}
+      LEDGER_MAIL_PORT: ${LEDGER_MAIL_PORT:?}
+      LEDGER_MAIL_USERNAME: ${LEDGER_MAIL_USERNAME:?}
+      LEDGER_MAIL_PASSWORD: ${LEDGER_MAIL_PASSWORD:?}
+      LEDGER_MAIL_AUTH: "true"
+      LEDGER_MAIL_STARTTLS: "true"
+      LEDGER_MAIL_FROM: Ledger <${LEDGER_MAIL_FROM:?}>
+      LEDGER_APP_BASE_URL: ${LEDGER_APP_BASE_URL:?}
+      LEDGER_JWT_SECRET: ${LEDGER_JWT_SECRET:?}
+      # The public demo: every seed login, including the system admin (DESIGN.md §6.3). Reset nightly by
+      # ledger-reset.timer.
+      SPRING_PROFILES_ACTIVE: dev
+    # The image runs the JVM with -XX:MaxRAMPercentage=75, so this caps the heap at about 750 MB on a 2 GB server.
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/actuator/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+
+  frontend:
+    image: ghcr.io/lancewentz/ledger-frontend:${LEDGER_IMAGE_TAG:?}
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - frontend
+    environment:
+      LEDGER_HOSTNAME: ${LEDGER_HOSTNAME:?}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificates. Never delete this volume: re-issuing too often hits certificate authority rate limits.
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  postgres-data:
+  caddy-data:
+  caddy-config:
