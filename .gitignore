@@ -19,3 +19,10 @@ hs_err_pid*
 coverage/
 playwright-report/
 test-results/
+
+# Terraform (infra/): providers and state stay local; the provider lock files are committed
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
