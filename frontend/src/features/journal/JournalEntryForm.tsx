@@ -8,7 +8,16 @@ import { errorMessage } from '../../components/errors'
 import { Button, cx, Input, Notice, TextField } from '../../components/ui'
 import { isIsoDate, today } from '../../lib/dates'
 import { formatMoney } from '../../lib/money'
-import { blankLine, checkLine, entryTotals, futureDateProblem, lockedDateProblem, toRequestLines, type LineInput } from './balance'
+import {
+  blankLine,
+  checkLine,
+  entryTotals,
+  futureDateProblem,
+  lineEffect,
+  lockedDateProblem,
+  toRequestLines,
+  type LineInput,
+} from './balance'
 
 const schema = z.object({
   entryDate: z.string().refine(isIsoDate, 'Enter a date.'),
@@ -28,7 +37,8 @@ export type JournalFormValues = z.infer<typeof schema>
 /**
  * The journal entry form (DESIGN.md §8.2): dynamic rows, a debit clears the row's credit and the reverse, live totals
  * with the difference in red, and Post enabled only when the entry balances with at least two valid lines and is dated
- * after the lock date (R11).
+ * after the lock date (R11). Each valid line says in words what it does to its account ("▲ Increases Cash by …",
+ * `lineEffect`), so a swapped debit and credit is easy to spot.
  */
 export function JournalEntryForm({
   accounts,
@@ -133,6 +143,8 @@ export function JournalEntryForm({
               const line = lines[i] ?? blankLine()
               const check = checkLine(line)
               const bad = check.state === 'invalid'
+              const account = accounts.find((a) => String(a.id) === line.accountId)
+              const effect = lineEffect(account, line)
               const n = i + 1
               return (
                 <tr key={field.id} className="border-b border-slate-100 align-top last:border-0">
@@ -152,6 +164,13 @@ export function JournalEntryForm({
                       )}
                     />
                     {bad && check.problem && <p className="mt-1 text-xs text-red-700">{check.problem}</p>}
+                    {account && effect && (
+                      <p className="mt-1 text-xs text-slate-500" data-testid={`line-${n}-effect`}>
+                        <span aria-hidden="true">{effect.direction === 'increase' ? '▲ ' : '▼ '}</span>
+                        {effect.direction === 'increase' ? 'Increases' : 'Decreases'} {account.name} by{' '}
+                        {formatMoney(effect.amount)}
+                      </p>
+                    )}
                   </td>
                   <td className="px-3 py-2">
                     <Input

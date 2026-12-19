@@ -1,16 +1,61 @@
 import { describe, expect, it } from 'vitest'
 
+import type { AccountSummary } from '../../api/types'
 import {
   blankLine,
   checkLine,
   entryTotals,
   futureDateProblem,
+  lineEffect,
   lockedDateProblem,
   toRequestLines,
   type LineInput,
 } from './balance'
 
 const line = (accountId: string, debit = '', credit = '', memo = ''): LineInput => ({ accountId, debit, credit, memo })
+
+const acct = (type: AccountSummary['type'], subtype: AccountSummary['subtype'] = null): AccountSummary => ({
+  id: 1,
+  code: '1000',
+  name: 'Account',
+  type,
+  subtype,
+  parentId: null,
+  description: null,
+  active: true,
+})
+
+describe('lineEffect', () => {
+  const effect = (account: AccountSummary | undefined, l: LineInput) => {
+    const e = lineEffect(account, l)
+    return e && { direction: e.direction, amount: e.amount.toFixed(2) }
+  }
+
+  it.each([
+    ['ASSET', 'increase', 'decrease'],
+    ['EXPENSE', 'increase', 'decrease'],
+    ['LIABILITY', 'decrease', 'increase'],
+    ['EQUITY', 'decrease', 'increase'],
+    ['REVENUE', 'decrease', 'increase'],
+  ] as const)('%s: a debit %ss it, a credit %ss it', (type, debit, credit) => {
+    expect(effect(acct(type), line('1', '1500'))).toEqual({ direction: debit, amount: '1500.00' })
+    expect(effect(acct(type), line('1', '', '12.5'))).toEqual({ direction: credit, amount: '12.50' })
+  })
+
+  it('treats draws as increasing with a debit', () => {
+    expect(effect(acct('EQUITY', 'DRAWS'), line('1', '500'))).toEqual({ direction: 'increase', amount: '500.00' })
+    expect(effect(acct('EQUITY', 'DRAWS'), line('1', '', '500'))).toEqual({ direction: 'decrease', amount: '500.00' })
+    expect(effect(acct('ASSET', 'CASH'), line('1', '', '500'))).toEqual({ direction: 'decrease', amount: '500.00' })
+  })
+
+  it('says nothing until the line is valid and its account known', () => {
+    expect(lineEffect(acct('ASSET'), blankLine())).toBeUndefined()
+    expect(lineEffect(undefined, line('1', '100'))).toBeUndefined()
+    expect(lineEffect(acct('ASSET'), line('1'))).toBeUndefined()
+    expect(lineEffect(acct('ASSET'), line('1', '5', '5'))).toBeUndefined()
+    expect(lineEffect(acct('ASSET'), line('1', '10.005'))).toBeUndefined()
+  })
+})
 
 describe('checkLine', () => {
   it('ignores an untouched line', () => {

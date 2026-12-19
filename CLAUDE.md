@@ -214,7 +214,9 @@ Docker must be running for the tests (Testcontainers) and for Compose.
     checked with `/auth/me` on load. Any 401 with the current token signs out. A `business-suspended` error anywhere
     re-reads `/auth/me` (`queryClient.ts` → `api/events.ts`) so the suspended page shows.
   - The journal form's rules live in `features/journal/balance.ts` (pure, unit-tested); the form only renders them.
-    That includes the lock-date rule `lockedDateProblem`, also used by the reverse dialog.
+    That includes the lock-date rule `lockedDateProblem`, also used by the reverse dialog, and `lineEffect`, the
+    "▲ Increases / ▼ Decreases <account> by <amount>" hint under each line (debit increases ASSET, EXPENSE and
+    `DRAWS` accounts).
   - Year-end settings come from `features/settings/useSettings(businessId)` (key `businessKey(id, 'settings')`). The
     income statement treats a missing `from` as the fiscal year to date and an empty `from` as all time.
   - Tests: unit tests next to the code (`*.test.ts(x)`); app-level tests use `src/test/appHarness.tsx` (`mockApi`

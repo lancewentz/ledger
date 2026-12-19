@@ -1,7 +1,7 @@
 // Balancing logic for the journal entry form (DESIGN.md §8.2), kept free of React so it can be unit-tested. All math
 // is decimal.js on strings.
 
-import type { JournalLineRequest } from '../../api/types'
+import type { AccountSummary, JournalLineRequest } from '../../api/types'
 import { formatDate, isIsoDate, latestEntryDate } from '../../lib/dates'
 import { Decimal, parseAmount, toMoneyString, ZERO } from '../../lib/money'
 
@@ -39,6 +39,28 @@ export function checkLine(line: LineInput): LineCheck {
   else if (debit.greaterThan(0) && credit.greaterThan(0)) problem = 'A line is either a debit or a credit, not both.'
   else if (line.accountId === '') problem = 'Choose an account.'
   return { state: problem ? 'invalid' : 'valid', debit, credit, problem }
+}
+
+export interface LineEffect {
+  direction: 'increase' | 'decrease'
+  amount: Decimal
+}
+
+/**
+ * What a line does to its account, for the plain-language hint under it ("Increases Cash by 1,500.00"). Follows the
+ * normal balances in DESIGN.md §5.1: a debit increases assets and expenses, a credit increases liabilities, equity and
+ * revenue. Draws (EQUITY, subtype DRAWS) are the exception: a debit increases them, as owners think of drawing money.
+ * Undefined unless the line is valid and its account is known.
+ */
+export function lineEffect(account: AccountSummary | undefined, line: LineInput): LineEffect | undefined {
+  const check = checkLine(line)
+  if (!account || check.state !== 'valid' || !check.debit || !check.credit) return undefined
+  const isDebit = check.debit.greaterThan(0)
+  const debitIncreases = account.type === 'ASSET' || account.type === 'EXPENSE' || account.subtype === 'DRAWS'
+  return {
+    direction: isDebit === debitIncreases ? 'increase' : 'decrease',
+    amount: isDebit ? check.debit : check.credit,
+  }
 }
 
 export interface EntryTotals {

@@ -182,4 +182,30 @@ describe('JournalEntryForm', () => {
     await user.click(screen.getByRole('button', { name: 'Remove line 3' }))
     expect(screen.getAllByRole('combobox')).toHaveLength(2)
   })
+
+  it('says in words what each line does to its account, so a swapped entry stands out', async () => {
+    const { user } = renderForm({ accounts: [...accounts, account(15, '1500', 'Computer Equipment', 'ASSET')] })
+    await pickAccount(user, 1, '1500', 'Computer Equipment')
+    expect(screen.queryByTestId('line-1-effect')).not.toBeInTheDocument()
+    await user.type(amount(1, 'debit'), '1500')
+    await pickAccount(user, 2, '1000', 'Cash')
+    await user.type(amount(2, 'credit'), '1500')
+
+    expect(screen.getByTestId('line-1-effect')).toHaveTextContent('▲ Increases Computer Equipment by 1,500.00')
+    expect(screen.getByTestId('line-2-effect')).toHaveTextContent('▼ Decreases Cash by 1,500.00')
+
+    // The mistake: the same amounts on the wrong sides.
+    await user.type(amount(1, 'credit'), '1500')
+    await user.type(amount(2, 'debit'), '1500')
+    expect(screen.getByTestId('line-1-effect')).toHaveTextContent('Decreases Computer Equipment by 1,500.00')
+    expect(screen.getByTestId('line-2-effect')).toHaveTextContent('Increases Cash by 1,500.00')
+  })
+
+  it('shows a line problem instead of a hint', async () => {
+    const { user } = renderForm()
+    await pickAccount(user, 1, '1000', 'Cash')
+    await user.type(amount(1, 'debit'), '10.005')
+    expect(screen.getByText('Amounts need digits and at most two decimals.')).toBeInTheDocument()
+    expect(screen.queryByTestId('line-1-effect')).not.toBeInTheDocument()
+  })
 })

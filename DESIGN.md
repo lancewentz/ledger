@@ -859,6 +859,10 @@ All paths below are under `/admin` and need a system admin (else 403). None of t
 - *(v1.2)* A date on or before the lock date shows an error next to the date and disables **Post** (rule in
   `balance.ts`). The reverse dialog applies the same rule.
 - Server-side 422 errors are shown inline.
+- *(added later)* Each valid line says in words what it does to its account, under the account picker: "▲ Increases
+  Computer Equipment by 1,500.00", "▼ Decreases Cash by 1,500.00". The direction follows the normal balances (§5.1),
+  except that a debit increases a `DRAWS` account. It makes a swapped debit and credit easy to spot (rule
+  `lineEffect` in `balance.ts`). Not shown on posted entries.
 
 ### 8.3 Conventions
 - One typed API client module; types match the back-end DTOs (consider generating them from the OpenAPI spec).
