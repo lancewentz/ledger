@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -203,6 +203,11 @@ describe('routing by role and business', () => {
     expect(await screen.findByRole('heading', { name: 'Businesses' })).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/admin/businesses')
     expect(await screen.findByRole('link', { name: 'Demo Company' })).toHaveAttribute('href', '/admin/businesses/7')
+
+    // The admin pages have the same tab bar as a business's pages, with the current one highlighted.
+    const tabs = screen.getByRole('navigation', { name: 'System admin' })
+    expect(within(tabs).getByRole('link', { name: 'Businesses' })).toHaveAttribute('aria-current', 'page')
+    expect(within(tabs).getByRole('link', { name: 'Users' })).toHaveAttribute('href', '/admin/users')
   })
 
   it('does not show admin pages to a normal user', async () => {

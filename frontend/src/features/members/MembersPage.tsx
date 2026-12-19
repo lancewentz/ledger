@@ -83,13 +83,14 @@ export function MembersPage() {
                 ? (m) => (
                     <span className="inline-flex items-center gap-1">
                       {m.active && m.userStatus === 'INVITED' && (
-                        <Button variant="ghost" onClick={() => act.mutate({ kind: 'resend', member: m })}>
+                        <Button variant="ghost" small onClick={() => act.mutate({ kind: 'resend', member: m })}>
                           Resend invitation
                         </Button>
                       )}
                       {m.active && (
                         <Button
                           variant="ghost"
+                          small
                           onClick={() =>
                             act.mutate({
                               kind: 'role',
@@ -103,6 +104,7 @@ export function MembersPage() {
                       )}
                       <Button
                         variant="ghost"
+                        small
                         onClick={() => act.mutate({ kind: m.active ? 'deactivate' : 'activate', member: m })}
                       >
                         {m.active ? 'Remove' : 'Restore'}

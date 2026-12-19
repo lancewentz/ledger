@@ -35,9 +35,9 @@ export function TrialBalancePage() {
       ) : (
         <Card className="max-w-3xl">
           <Table>
-            <thead className="border-b border-slate-200">
+            <thead>
               <tr>
-                <th className={`${th} w-24`}>Code</th>
+                <th className={`${th} w-px whitespace-nowrap`}>Code</th>
                 <th className={th}>Account</th>
                 <th className={thRight}>Debit</th>
                 <th className={thRight}>Credit</th>
@@ -53,7 +53,7 @@ export function TrialBalancePage() {
               )}
               {report.data.accounts.map((row) => (
                 <tr key={row.accountId ?? row.name}>
-                  <td className={`${td} font-mono text-xs`}>{row.code}</td>
+                  <td className={`${td} font-mono text-xs whitespace-nowrap`}>{row.code}</td>
                   <td className={td}>
                     {row.accountId !== null ? (
                       <Link to={`/b/${business.id}/accounts/${row.accountId}`} className="hover:underline">

@@ -89,13 +89,15 @@ export function AccountsPage() {
         }
       />
       <div className="mb-4 flex flex-wrap items-center gap-4">
-        <Input
-          aria-label="Search accounts"
-          placeholder="Search code or name"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="max-w-xs"
-        />
+        {/* Inputs are full width: the wrapper keeps the box short so the checkbox fits beside it. */}
+        <div className="w-full sm:w-72">
+          <Input
+            aria-label="Search accounts"
+            placeholder="Search code or name"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
         <label className="flex items-center gap-2 text-sm text-slate-700">
           <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
           Show inactive accounts
@@ -121,7 +123,7 @@ export function AccountsPage() {
               <Table>
                 <thead>
                   <tr>
-                    <th className={`${th} w-28`}>Code</th>
+                    <th className={`${th} w-px whitespace-nowrap`}>Code</th>
                     <th className={th}>Name</th>
                     <th className={thRight}>Balance</th>
                     <th className={`${th} w-56`} />
@@ -130,7 +132,7 @@ export function AccountsPage() {
                 <tbody className="divide-y divide-slate-100">
                   {g.accounts.map((a) => (
                     <tr key={a.id} className={a.active ? undefined : 'text-slate-400'}>
-                      <td className={`${td} font-mono text-xs`}>{a.code}</td>
+                      <td className={`${td} font-mono text-xs whitespace-nowrap`}>{a.code}</td>
                       <td className={td}>
                         <Link to={`/b/${business.id}/accounts/${a.id}`} className="font-medium hover:underline">
                           {a.name}
@@ -157,11 +159,12 @@ export function AccountsPage() {
                       </td>
                       <td className={`${td} text-right`}>
                         <span className="inline-flex gap-1">
-                          <Button variant="ghost" onClick={() => setDialog({ open: true, accountId: a.id })}>
+                          <Button variant="ghost" small onClick={() => setDialog({ open: true, accountId: a.id })}>
                             Edit
                           </Button>
                           <Button
                             variant="ghost"
+                            small
                             onClick={() => toggle.mutate(a)}
                             busy={toggle.isPending && toggle.variables?.id === a.id}
                           >

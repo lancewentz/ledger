@@ -23,28 +23,43 @@ export { cx }
 
 type Variant = 'primary' | 'secondary' | 'danger' | 'ghost'
 
+// Every action button looks the same site wide (filled teal); only risky actions (danger) stand out in red, and ghost
+// is for text-like actions such as "+ Add line". `secondary` is kept as a name for the default but no longer differs.
+const filled = 'bg-teal-700 text-white hover:bg-teal-800 disabled:bg-teal-700/50'
+
 const variants: Record<Variant, string> = {
-  primary: 'bg-teal-700 text-white hover:bg-teal-800 disabled:bg-teal-700/50',
-  secondary: 'bg-white text-slate-800 ring-1 ring-slate-300 hover:bg-slate-50 disabled:text-slate-400',
+  primary: filled,
+  secondary: filled,
   danger: 'bg-white text-red-700 ring-1 ring-red-300 hover:bg-red-50 disabled:text-red-300',
   ghost: 'text-teal-800 hover:bg-teal-50 disabled:text-slate-400',
 }
 
 const buttonBase =
-  'inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap ' +
+  'inline-flex items-center justify-center gap-1.5 rounded-md text-sm font-medium whitespace-nowrap ' +
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 disabled:cursor-not-allowed'
 
 export function Button({
   variant = 'secondary',
   busy,
+  small,
   className,
   children,
   disabled,
   type = 'button',
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; busy?: boolean }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: Variant
+  busy?: boolean
+  /** Less padding, for actions inside a table row so they don't make the row taller. */
+  small?: boolean
+}) {
   return (
-    <button type={type} className={cx(buttonBase, variants[variant], className)} disabled={disabled || busy} {...props}>
+    <button
+      type={type}
+      className={cx(buttonBase, small ? 'px-2 py-0.5' : 'px-3 py-1.5', variants[variant], className)}
+      disabled={disabled || busy}
+      {...props}
+    >
       {busy && <Spinner small />}
       {children}
     </button>
@@ -52,7 +67,7 @@ export function Button({
 }
 
 export function ButtonLink({ variant = 'secondary', className, ...props }: LinkProps & { variant?: Variant }) {
-  return <Link className={cx(buttonBase, variants[variant], className)} {...props} />
+  return <Link className={cx(buttonBase, 'px-3 py-1.5', variants[variant], className)} {...props} />
 }
 
 // ---- Form fields
@@ -286,17 +301,30 @@ export function Amount({ value, parens, blankZero }: { value: string | null | un
 
 // ---- Tables
 
+/**
+ * Header cells stick to the top of the window while a long table scrolls. That only works when no ancestor scrolls,
+ * so the wrapper scrolls sideways only on small screens (where wide tables need it and the header doesn't stick).
+ */
+export const tableScroll = 'overflow-x-auto md:overflow-x-visible'
+
 export function Table({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div className="overflow-x-auto">
+    <div className={tableScroll}>
       <table className={cx('min-w-full text-sm', className)}>{children}</table>
     </div>
   )
 }
 
-export const th = 'px-3 py-2 text-left text-xs font-semibold tracking-wide text-slate-500 uppercase'
+/**
+ * Sticky header cell: white background so rows scroll under it, and an inset shadow as its bottom line (a thead
+ * border would stay behind). Rounded top corners match a Card the table sits at the top of.
+ */
+export const stickyTh =
+  'sticky top-0 z-10 bg-white shadow-[inset_0_-1px_0_var(--color-slate-200)] first:rounded-tl-lg last:rounded-tr-lg'
+
+export const th = cx('px-3 py-1.5 text-left text-xs font-semibold tracking-wide text-slate-500 uppercase', stickyTh)
 export const thRight = cx(th, 'text-right')
-export const td = 'px-3 py-2 text-slate-800'
+export const td = 'px-3 py-1.5 text-slate-800'
 export const tdRight = cx(td, 'text-right tabular-nums')
 
 // ---- Dialog

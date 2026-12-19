@@ -100,7 +100,7 @@ export function AdminBusinessPage() {
             members={members.data}
             actions={(m) =>
               m.active && m.userStatus === 'INVITED' ? (
-                <Button variant="ghost" onClick={() => resend.mutate(m.userId)}>
+                <Button variant="ghost" small onClick={() => resend.mutate(m.userId)}>
                   Resend invitation
                 </Button>
               ) : null

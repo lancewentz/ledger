@@ -90,13 +90,21 @@ export function AdminUsersPage() {
           update({ q: q.trim() })
         }}
       >
-        <Input aria-label="Search users" placeholder="Search email or name" value={q} onChange={(e) => setQ(e.target.value)} className="max-w-xs" />
-        <Select aria-label="Status" value={filter.status ?? ''} onChange={(e) => update({ status: e.target.value })} className="w-40">
-          <option value="">Any status</option>
-          <option value="ACTIVE">Active</option>
-          <option value="INVITED">Invited</option>
-          <option value="DEACTIVATED">Deactivated</option>
-        </Select>
+        {/* Inputs are full width, so the wrappers set the sizes: search box with its button, then the filters. */}
+        <div className="flex w-full gap-2 sm:w-auto">
+          <div className="flex-1 sm:w-72 sm:flex-none">
+            <Input aria-label="Search users" placeholder="Search email or name" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          <Button type="submit">Search</Button>
+        </div>
+        <div className="w-40">
+          <Select aria-label="Status" value={filter.status ?? ''} onChange={(e) => update({ status: e.target.value })}>
+            <option value="">Any status</option>
+            <option value="ACTIVE">Active</option>
+            <option value="INVITED">Invited</option>
+            <option value="DEACTIVATED">Deactivated</option>
+          </Select>
+        </div>
         <label className="flex items-center gap-2 text-sm text-slate-700">
           <input
             type="checkbox"
@@ -105,7 +113,6 @@ export function AdminUsersPage() {
           />
           System admins only
         </label>
-        <Button type="submit">Search</Button>
       </form>
       <div className="mb-4 space-y-2">
         {notice && <Notice tone="success">{notice}</Notice>}
@@ -123,7 +130,7 @@ export function AdminUsersPage() {
         ) : (
           <>
             <Table>
-              <thead className="border-b border-slate-200">
+              <thead>
                 <tr>
                   <th className={th}>Name</th>
                   <th className={th}>Email</th>
@@ -148,17 +155,17 @@ export function AdminUsersPage() {
                     <td className={tdRight}>{u.systemAdmin ? '—' : u.businessCount}</td>
                     <td className={`${td} text-right whitespace-nowrap`}>
                       {u.status === 'INVITED' && (
-                        <Button variant="ghost" onClick={() => act.mutate({ kind: 'resend', user: u })}>
+                        <Button variant="ghost" small onClick={() => act.mutate({ kind: 'resend', user: u })}>
                           Resend invitation
                         </Button>
                       )}
                       {u.id !== me.id &&
                         (u.status === 'DEACTIVATED' ? (
-                          <Button variant="ghost" onClick={() => act.mutate({ kind: 'activate', user: u })}>
+                          <Button variant="ghost" small onClick={() => act.mutate({ kind: 'activate', user: u })}>
                             Reactivate
                           </Button>
                         ) : (
-                          <Button variant="ghost" onClick={() => act.mutate({ kind: 'deactivate', user: u })}>
+                          <Button variant="ghost" small onClick={() => act.mutate({ kind: 'deactivate', user: u })}>
                             Deactivate
                           </Button>
                         ))}

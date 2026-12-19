@@ -111,7 +111,7 @@ export function JournalEntryPage() {
 
       <Card>
         <Table>
-          <thead className="border-b border-slate-200">
+          <thead>
             <tr>
               <th className={thRight}>#</th>
               <th className={th}>Account</th>
@@ -126,7 +126,7 @@ export function JournalEntryPage() {
                 <td className={`${tdRight} text-slate-400`}>{l.lineNumber}</td>
                 <td className={td}>
                   <Link to={`/b/${business.id}/accounts/${l.accountId}`} className="hover:underline">
-                    <span className="font-mono text-xs text-slate-500">{l.accountCode}</span> {l.accountName}
+                    <span className="font-mono text-xs whitespace-nowrap text-slate-500">{l.accountCode}</span> {l.accountName}
                   </Link>
                 </td>
                 <td className={`${td} text-slate-500`}>{l.memo}</td>

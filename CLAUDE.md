@@ -217,6 +217,13 @@ Docker must be running for the tests (Testcontainers) and for Compose.
     That includes the lock-date rule `lockedDateProblem`, also used by the reverse dialog, and `lineEffect`, the
     "▲ Increases / ▼ Decreases <account> by <amount>" hint under each line (debit increases ASSET, EXPENSE and
     `DRAWS` accounts).
+  - Look (`components/ui.tsx`): every action button is filled teal (`Button`/`ButtonLink`; `primary` and `secondary`
+    are the same), `danger` (red) only for risky actions, `ghost` for text-like ones ("+ Add line"). Tables use
+    `Table` and the `th`/`thRight` classes, whose header cells stick to the top of the window; a table with its own
+    wrapper uses `tableScroll` + `stickyTh`. Never put a table inside another scrolling or `overflow-hidden`
+    container on md+ screens: sticky headers stop working. Section tabs (a business's pages, `AdminLayout` for
+    `/admin`) use `components/Tabs.tsx` (`TabBar` + `Tab`); the header holds only the logo, business switcher and
+    user links.
   - Year-end settings come from `features/settings/useSettings(businessId)` (key `businessKey(id, 'settings')`). The
     income statement treats a missing `from` as the fiscal year to date and an empty `from` as all time.
   - Tests: unit tests next to the code (`*.test.ts(x)`); app-level tests use `src/test/appHarness.tsx` (`mockApi`

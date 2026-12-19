@@ -1,7 +1,6 @@
-import { Link, NavLink, Outlet, useMatch, useNavigate } from 'react-router'
+import { Link, Outlet, useMatch, useNavigate } from 'react-router'
 
 import { useAuth, useSession } from '../features/auth/AuthContext'
-import { cx } from './ui'
 
 /** The signed-in frame: header with the current business and a switcher (§8.3), the user's links, and the page. */
 export function AppShell() {
@@ -41,13 +40,6 @@ export function AppShell() {
             current && <span className="text-sm font-medium text-slate-700">{current.name}</span>
           )}
 
-          {user.systemAdmin && (
-            <nav className="flex gap-1 text-sm">
-              <HeaderLink to="/admin/businesses">Businesses</HeaderLink>
-              <HeaderLink to="/admin/users">Users</HeaderLink>
-            </nav>
-          )}
-
           <div className="ml-auto flex items-center gap-3 text-sm">
             <Link to="/account" className="max-w-36 truncate text-slate-700 hover:text-teal-800 sm:max-w-none" title={user.email}>
               {user.displayName}
@@ -62,18 +54,5 @@ export function AppShell() {
         <Outlet />
       </main>
     </div>
-  )
-}
-
-function HeaderLink({ to, children }: { to: string; children: string }) {
-  return (
-    <NavLink
-      to={to}
-      className={({ isActive }) =>
-        cx('rounded px-2 py-1', isActive ? 'bg-teal-50 text-teal-900' : 'text-slate-600 hover:text-slate-900')
-      }
-    >
-      {children}
-    </NavLink>
   )
 }

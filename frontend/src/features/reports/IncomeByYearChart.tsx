@@ -3,7 +3,7 @@ import { useState, type KeyboardEvent } from 'react'
 
 import { reportsApi } from '../../api/endpoints'
 import type { FiscalYear } from '../../api/types'
-import { cx } from '../../components/ui'
+import { cx, stickyTh } from '../../components/ui'
 import { addDays, formatDate } from '../../lib/dates'
 import { Decimal, formatMoney, isNegative, ZERO } from '../../lib/money'
 import { businessKey } from '../business/queryKeys'
@@ -184,10 +184,10 @@ export function IncomeByYearChart({
         <table className="mt-2 w-full text-right tabular-nums">
           <thead className="text-xs text-slate-500">
             <tr>
-              <th className="py-1 text-left font-medium">Fiscal year</th>
-              <th className="py-1 font-medium">Revenue</th>
-              <th className="py-1 font-medium">Expenses</th>
-              <th className="py-1 font-medium">Net income</th>
+              <th className={cx(stickyTh, 'py-1 text-left font-medium')}>Fiscal year</th>
+              <th className={cx(stickyTh, 'py-1 font-medium')}>Revenue</th>
+              <th className={cx(stickyTh, 'py-1 font-medium')}>Expenses</th>
+              <th className={cx(stickyTh, 'py-1 font-medium')}>Net income</th>
             </tr>
           </thead>
           <tbody>

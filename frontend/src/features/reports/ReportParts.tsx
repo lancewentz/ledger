@@ -36,7 +36,7 @@ export function SectionRows({
           <td className={`${td} pl-6`}>
             {line.accountId !== null ? (
               <Link to={`/b/${businessId}/accounts/${line.accountId}`} className="hover:underline">
-                <span className="font-mono text-xs text-slate-500">{line.code}</span> {line.name}
+                <span className="font-mono text-xs whitespace-nowrap text-slate-500">{line.code}</span> {line.name}
               </Link>
             ) : (
               <span className="italic">{line.name}</span>

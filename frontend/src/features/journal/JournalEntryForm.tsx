@@ -5,7 +5,7 @@ import { z } from 'zod'
 import type { AccountSummary, JournalEntryRequest } from '../../api/types'
 import { AccountPicker } from '../../components/AccountPicker'
 import { errorMessage } from '../../components/errors'
-import { Button, cx, Input, Notice, TextField } from '../../components/ui'
+import { Button, cx, Input, Notice, stickyTh, tableScroll, TextField } from '../../components/ui'
 import { isIsoDate, today } from '../../lib/dates'
 import { formatMoney } from '../../lib/money'
 import {
@@ -126,16 +126,16 @@ export function JournalEntryForm({
         />
       </div>
 
-      <div className="overflow-x-auto rounded-lg bg-white ring-1 ring-slate-200">
+      <div className={cx(tableScroll, 'rounded-lg bg-white ring-1 ring-slate-200')}>
         <table className="min-w-full text-sm">
-          <thead className="border-b border-slate-200 text-xs text-slate-500 uppercase">
+          <thead className="text-xs text-slate-500 uppercase">
             <tr>
-              <th className="w-10 px-3 py-2 text-left font-semibold">#</th>
-              <th className="min-w-64 px-3 py-2 text-left font-semibold">Account</th>
-              <th className="w-36 px-3 py-2 text-right font-semibold">Debit</th>
-              <th className="w-36 px-3 py-2 text-right font-semibold">Credit</th>
-              <th className="min-w-40 px-3 py-2 text-left font-semibold">Memo</th>
-              <th className="w-10 px-2 py-2" />
+              <th className={cx(stickyTh, 'w-10 px-3 py-2 text-left font-semibold')}>#</th>
+              <th className={cx(stickyTh, 'min-w-64 px-3 py-2 text-left font-semibold')}>Account</th>
+              <th className={cx(stickyTh, 'w-36 px-3 py-2 text-right font-semibold')}>Debit</th>
+              <th className={cx(stickyTh, 'w-36 px-3 py-2 text-right font-semibold')}>Credit</th>
+              <th className={cx(stickyTh, 'min-w-40 px-3 py-2 text-left font-semibold')}>Memo</th>
+              <th className={cx(stickyTh, 'w-10 px-2 py-2')} />
             </tr>
           </thead>
           <tbody>

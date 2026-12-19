@@ -117,7 +117,7 @@ export function AccountPicker({
               onMouseEnter={() => setHighlight(i)}
               className={cx('cursor-pointer px-3 py-1.5', a === active ? 'bg-teal-50 text-teal-900' : 'text-slate-800')}
             >
-              <span className="font-mono text-xs text-slate-500">{a.code}</span> {a.name}
+              <span className="font-mono text-xs whitespace-nowrap text-slate-500">{a.code}</span> {a.name}
             </li>
           ))}
         </ul>

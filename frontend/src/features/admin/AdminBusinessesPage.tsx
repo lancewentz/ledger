@@ -67,24 +67,26 @@ export function AdminBusinessesPage() {
         }
       />
       <form
-        className="mb-4 flex flex-wrap gap-3"
+        className="mb-4 flex flex-wrap items-center gap-3"
         onSubmit={(e) => {
           e.preventDefault()
           update({ q: q.trim() })
         }}
       >
-        <Input aria-label="Search businesses" placeholder="Search by name" value={q} onChange={(e) => setQ(e.target.value)} className="max-w-xs" />
-        <Select
-          aria-label="Status"
-          value={filter.status ?? ''}
-          onChange={(e) => update({ status: e.target.value })}
-          className="w-40"
-        >
-          <option value="">Any status</option>
-          <option value="ACTIVE">Active</option>
-          <option value="SUSPENDED">Suspended</option>
-        </Select>
-        <Button type="submit">Search</Button>
+        {/* Inputs are full width, so the wrappers set the sizes: search box with its button, then the filter. */}
+        <div className="flex w-full gap-2 sm:w-auto">
+          <div className="flex-1 sm:w-72 sm:flex-none">
+            <Input aria-label="Search businesses" placeholder="Search by name" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          <Button type="submit">Search</Button>
+        </div>
+        <div className="w-40">
+          <Select aria-label="Status" value={filter.status ?? ''} onChange={(e) => update({ status: e.target.value })}>
+            <option value="">Any status</option>
+            <option value="ACTIVE">Active</option>
+            <option value="SUSPENDED">Suspended</option>
+          </Select>
+        </div>
       </form>
       <Card>
         {businesses.isPending ? (
@@ -98,7 +100,7 @@ export function AdminBusinessesPage() {
         ) : (
           <>
             <Table>
-              <thead className="border-b border-slate-200">
+              <thead>
                 <tr>
                   <th className={th}>Name</th>
                   <th className={th}>Status</th>

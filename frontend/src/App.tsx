@@ -1,6 +1,6 @@
 // Routes (DESIGN.md §8.1).
 
-import { createBrowserRouter, type RouteObject } from 'react-router'
+import { createBrowserRouter, Navigate, type RouteObject } from 'react-router'
 
 import { AppShell } from './components/AppShell'
 import { NotFoundPage, RouteError } from './components/NotFound'
@@ -8,6 +8,7 @@ import { AccountLedgerPage } from './features/accounts/AccountLedgerPage'
 import { AccountsPage } from './features/accounts/AccountsPage'
 import { AdminBusinessPage } from './features/admin/AdminBusinessPage'
 import { AdminBusinessesPage } from './features/admin/AdminBusinessesPage'
+import { AdminLayout } from './features/admin/AdminLayout'
 import { AdminUsersPage } from './features/admin/AdminUsersPage'
 import { ActivatePage } from './features/auth/ActivatePage'
 import { ForgotPasswordPage } from './features/auth/ForgotPasswordPage'
@@ -67,10 +68,16 @@ export const routes: RouteObject[] = [
                 path: '/admin',
                 element: <RequireSystemAdmin />,
                 children: [
-                  { index: true, element: <AdminBusinessesPage /> },
-                  { path: 'businesses', element: <AdminBusinessesPage /> },
-                  { path: 'businesses/:id', element: <AdminBusinessPage /> },
-                  { path: 'users', element: <AdminUsersPage /> },
+                  {
+                    element: <AdminLayout />,
+                    children: [
+                      // The Businesses tab is highlighted only under /admin/businesses.
+                      { index: true, element: <Navigate to="businesses" replace /> },
+                      { path: 'businesses', element: <AdminBusinessesPage /> },
+                      { path: 'businesses/:id', element: <AdminBusinessPage /> },
+                      { path: 'users', element: <AdminUsersPage /> },
+                    ],
+                  },
                 ],
               },
               { path: '*', element: <NotFoundPage /> },

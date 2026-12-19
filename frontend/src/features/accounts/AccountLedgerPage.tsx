@@ -60,7 +60,7 @@ export function AccountLedgerPage() {
       ) : (
         <Card>
           <Table>
-            <thead className="border-b border-slate-200">
+            <thead>
               <tr>
                 <th className={th}>Date</th>
                 <th className={thRight}>Entry</th>

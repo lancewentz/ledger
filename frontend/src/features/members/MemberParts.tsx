@@ -14,7 +14,7 @@ export function MemberTable({ members, actions }: { members: readonly Member[]; 
   if (members.length === 0) return <Empty>No members.</Empty>
   return (
     <Table>
-      <thead className="border-b border-slate-200">
+      <thead>
         <tr>
           <th className={th}>Name</th>
           <th className={th}>Email</th>

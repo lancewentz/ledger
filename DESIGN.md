@@ -871,6 +871,9 @@ All paths below are under `/admin` and need a system admin (else 403). None of t
   can work in different businesses because the business is in the URL.
 - A 403 `business-suspended` shows a "This business is suspended" page instead of the business's screens.
 - Amounts are right-aligned with two decimals and thousands separators. Negative amounts in reports use parentheses.
+- *(added later)* All action buttons look the same site wide (filled teal); only risky actions (reverse an entry,
+  suspend a business, disconnect Google) are red. Table header rows stay at the top of the window while a long table
+  scrolls (on phones, wide tables scroll sideways instead).
 - *As built (Phase 6):*
   - The token lives in memory and is also kept in the tab's `sessionStorage`, so a reload (or a link opened from the
     app) doesn't sign the user out; on load the app checks it with `/auth/me`. Closing the tab forgets it. Any 401 on

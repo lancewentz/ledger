@@ -83,7 +83,7 @@ function Summary({ settings: s }: { settings: BusinessSettings }) {
           <dd className="font-medium text-slate-900">
             {s.retainedEarningsAccount ? (
               <>
-                <span className="font-mono text-xs text-slate-500">{s.retainedEarningsAccount.code}</span>{' '}
+                <span className="font-mono text-xs whitespace-nowrap text-slate-500">{s.retainedEarningsAccount.code}</span>{' '}
                 {s.retainedEarningsAccount.name}
               </>
             ) : (

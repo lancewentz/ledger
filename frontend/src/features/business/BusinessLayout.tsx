@@ -1,9 +1,9 @@
 import { useEffect } from 'react'
-import { NavLink, Outlet, useParams } from 'react-router'
+import { Outlet, useParams } from 'react-router'
 
 import { onBusinessAccessChanged } from '../../api/events'
 import { NotFoundPage } from '../../components/NotFound'
-import { cx } from '../../components/ui'
+import { Tab, TabBar } from '../../components/Tabs'
 import { useAuth, useSession } from '../auth/AuthContext'
 import { BusinessContext } from './useBusiness'
 
@@ -31,7 +31,7 @@ export function BusinessLayout() {
         pages (4 columns each), row 2 the three reports, row 3 members and settings (6 columns each). Wider screens:
         one row, full labels, members and settings last.
       */}
-      <nav className="mb-4 grid grid-cols-12 gap-1 border-b border-slate-200 pb-2 text-sm sm:-mt-2 sm:mb-6 sm:flex sm:flex-wrap">
+      <TabBar label="Business">
         <Tab to={base} end short="Home" span="col-span-4">
           Dashboard
         </Tab>
@@ -56,49 +56,9 @@ export function BusinessLayout() {
         <Tab to={`${base}/settings`} span="col-span-6">
           Settings
         </Tab>
-      </nav>
+      </TabBar>
       <Outlet />
     </BusinessContext>
-  )
-}
-
-function Tab({
-  to,
-  end,
-  short,
-  span,
-  children,
-}: {
-  to: string
-  end?: boolean
-  /** Label on a phone, when the full one is too long. */
-  short?: string
-  /** Grid columns on a phone. */
-  span: string
-  children: string
-}) {
-  return (
-    <NavLink
-      to={to}
-      end={end}
-      title={children}
-      className={({ isActive }) =>
-        cx(
-          span,
-          'rounded-md px-1 py-1.5 text-center font-medium whitespace-nowrap sm:px-2.5',
-          isActive ? 'bg-teal-700 text-white' : 'bg-slate-100 text-slate-600 hover:text-slate-900 sm:bg-transparent sm:hover:bg-slate-100',
-        )
-      }
-    >
-      {short ? (
-        <>
-          <span className="sm:hidden">{short}</span>
-          <span className="hidden sm:inline">{children}</span>
-        </>
-      ) : (
-        children
-      )}
-    </NavLink>
   )
 }
 

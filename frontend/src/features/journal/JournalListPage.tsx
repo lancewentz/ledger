@@ -132,7 +132,7 @@ export function JournalListPage() {
         ) : (
           <>
             <Table>
-              <thead className="border-b border-slate-200">
+              <thead>
                 <tr>
                   <th className={thRight}>#</th>
                   <th className={th}>Date</th>
