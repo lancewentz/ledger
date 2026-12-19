@@ -50,5 +50,7 @@ systemctl enable --now ledger-reset.timer
 
 docker compose pull --quiet
 docker compose up -d --wait --wait-timeout 300 --remove-orphans
+# The Caddyfile is mounted, so a changed one doesn't recreate the container: reload it (graceful, no downtime).
+docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
 docker image prune -f > /dev/null
 echo "ledger is up with images $tag"

@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ledger — live demo · Lance Wentz</title>
+  <meta name="description" content="Live demo of Ledger, a double-entry bookkeeping app built with Spring Boot, PostgreSQL and React.">
+  <style>
+    :root {
+      --teal: #0f766e;
+      --teal-dark: #115e59;
+      --ink: #0f172a;
+      --muted: #475569;
+      --line: #e2e8f0;
+      --panel: #f8fafc;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 3rem 1.25rem;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.6;
+      color: var(--ink);
+      background: var(--panel);
+    }
+    main {
+      max-width: 40rem;
+      margin: 0 auto;
+      padding: 2.5rem 2rem;
+      border: 1px solid var(--line);
+      border-radius: 0.75rem;
+      background: #fff;
+    }
+    h1 { margin: 0; font-size: 2rem; color: var(--teal); }
+    .tagline { margin: 0.25rem 0 1.5rem; font-size: 1.1rem; color: var(--muted); }
+    h2 {
+      margin: 2rem 0 0.6rem;
+      font-size: 0.8rem;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    p { margin: 0 0 1rem; }
+    ul { margin: 0; padding-left: 1.2rem; }
+    li { margin-bottom: 0.35rem; }
+    a { color: var(--teal); }
+
+    .open {
+      display: inline-block;
+      margin: 0.5rem 0 0;
+      padding: 0.7rem 1.2rem;
+      border-radius: 0.5rem;
+      background: var(--teal);
+      color: #fff;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .open:hover { background: var(--teal-dark); }
+
+    .login {
+      padding: 0.9rem 1rem;
+      border: 1px solid var(--line);
+      border-radius: 0.5rem;
+      background: var(--panel);
+    }
+    .field { display: flex; align-items: center; gap: 0.75rem; margin: 0.2rem 0; }
+    .field span { flex: 0 0 5rem; color: var(--muted); }
+    .field code { flex: 1; white-space: nowrap; overflow-x: auto; font-size: 0.95rem; }
+    .copy {
+      flex: none;
+      padding: 0.2rem 0.6rem;
+      border: 1px solid var(--line);
+      border-radius: 0.375rem;
+      background: #fff;
+      color: var(--teal);
+      font: inherit;
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+    .copy:hover { border-color: var(--teal); }
+    .note { margin: 0.6rem 0 0; font-size: 0.85rem; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Ledger</h1>
+    <p class="tagline">A double-entry bookkeeping app: live demo.</p>
+
+    <p>
+      Record balanced journal entries, keep a chart of accounts, and get a trial balance, balance sheet and income
+      statement computed live. It supports several businesses, each with its own members and roles, plus fiscal
+      year-end closing and a lock date.
+    </p>
+
+    <h2>Sign in</h2>
+    <div class="login">
+      <div class="field">
+        <span>Email</span>
+        <code id="email">demo@ledger.local</code>
+        <button class="copy" type="button" data-copy="email">Copy</button>
+      </div>
+      <div class="field">
+        <span>Password</span>
+        <code id="password">demo1234</code>
+        <button class="copy" type="button" data-copy="password">Copy</button>
+      </div>
+    </div>
+    <p class="note">
+      This is shared demo data. Anyone can change it, and it resets every night (1 AM Pacific). Emails such as
+      invitations aren't delivered.
+    </p>
+
+    <a class="open" href="https://ledger.77.112.156.233.sslip.io/" target="_blank" rel="noopener">Open the live demo ↗</a>
+
+    <h2>Try this</h2>
+    <ul>
+      <li>Post a journal entry. It won't post until debits equal credits.</li>
+      <li>Open the balance sheet and income statement.</li>
+      <li>Reverse an entry. Posted entries can't be edited.</li>
+    </ul>
+
+    <h2>Built with</h2>
+    <p>Java 21 · Spring Boot · PostgreSQL · React · TypeScript · Docker · AWS · GitHub Actions</p>
+    <p><a href="https://github.com/lancewentz/ledger" target="_blank" rel="noopener">Source code on GitHub ↗</a></p>
+  </main>
+
+  <script>
+    document.querySelectorAll('.copy').forEach(function (button) {
+      button.addEventListener('click', function () {
+        var text = document.getElementById(button.dataset.copy).textContent;
+        navigator.clipboard.writeText(text).then(function () {
+          button.textContent = 'Copied';
+          setTimeout(function () { button.textContent = 'Copy'; }, 1500);
+        });
+      });
+    });
+  </script>
+</body>
+</html>
