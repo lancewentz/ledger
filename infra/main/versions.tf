@@ -37,8 +37,14 @@ variable "instance_type" {
   default     = "t4g.small"
 }
 
+variable "domain" {
+  description = "Domain registered at Cloudflare (DNS records added there by hand, see infra/README.md). The app is ledger.<domain>; the bare domain redirects to it, and mail comes from noreply@<domain>"
+  type        = string
+  default     = "wentzware.com"
+}
+
 variable "mail_address" {
-  description = "SES identity: the app sends from this address, and in the SES sandbox can only send to it"
+  description = "Verified SES address: in the SES sandbox the app can only send to verified identities"
   type        = string
   default     = "lance@wentz.com"
 }

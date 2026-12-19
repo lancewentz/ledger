@@ -17,10 +17,9 @@ isolated from the others.
 - sign in with Google (optional);
 - deployment to AWS: every push to `main` that passes CI goes live.
 
-**Live demo:** https://ledger.77.112.156.233.sslip.io. Sign in as `demo@ledger.local` / `demo1234` (or the
+**Live demo:** https://ledger.wentzware.com. Sign in as `demo@ledger.local` / `demo1234` (or the
 other seed logins in [`DESIGN.md`](DESIGN.md) §6.3). The demo database resets every day at 09:00 UTC, and it can't
-send email to other addresses. Some network filters block `sslip.io` addresses; try another network if it doesn't
-load.
+send email to other addresses.
 
 `docker compose up` runs the whole thing locally.
 

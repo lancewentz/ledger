@@ -1,7 +1,8 @@
 # Infrastructure (Phase 8)
 
 Terraform for the AWS deployment in DESIGN.md §10: one `t4g.small` EC2 instance in `us-east-2` running Docker
-Compose behind Caddy, reachable at `https://ledger.<elastic-ip>.sslip.io`.
+Compose behind Caddy, reachable at `https://ledger.wentzware.com` (variable `domain`). The bare domain and the
+earlier `https://ledger.<elastic-ip>.sslip.io` address redirect there.
 
 | Stack | What it holds | State |
 |---|---|---|
@@ -29,9 +30,27 @@ terraform apply
 
 After the main apply:
 
-- AWS emails a confirmation link to the SES address (`mail_address`, default `lance@wentz.com`). Click it; until
-  then the app can't send mail. In the SES sandbox the app can send **only** to that address.
+- AWS emails a confirmation link to the SES address (`mail_address`, default `lance@wentz.com`). Click it. In the
+  SES sandbox the app can send **only** to verified addresses like that one.
+- Add the DNS records below at Cloudflare. Until the DKIM records are in and SES shows the domain as verified, the
+  app can't send mail (it sends from `noreply@<domain>`).
 - `terraform output url` is the app's address. The app itself starts with the first deploy (Phase 8 step 3–4).
+
+## DNS (Cloudflare)
+
+The domain is registered at Cloudflare and its records are added there by hand. Set every record to **DNS only**
+(grey cloud): Caddy gets its own certificates, and SES must see the DKIM records as they are.
+
+| Type | Name | Value |
+|---|---|---|
+| A | `ledger` | `terraform output -raw public_ip` |
+| A | `@` (the bare domain) | the same address |
+| CNAME ×3 | from `terraform output dkim_records` | as listed there |
+| TXT | `_dmarc` | `v=DMARC1; p=none` |
+
+Add the A records **before** a deploy that changes the hostname: Caddy asks for certificates as soon as it starts,
+and repeated failures run into the certificate authorities' rate limits. Check SES with
+`aws sesv2 get-email-identity --email-identity <domain> --query VerifiedForSendingStatus`.
 
 ## Deploys
 

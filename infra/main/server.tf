@@ -149,5 +149,7 @@ resource "aws_eip" "server" {
 }
 
 locals {
-  hostname = "ledger.${aws_eip.server.public_ip}.sslip.io"
+  hostname = "ledger.${var.domain}"
+  # The address used before the domain; Caddy redirects it so earlier links keep working.
+  old_hostname = "ledger.${aws_eip.server.public_ip}.sslip.io"
 }

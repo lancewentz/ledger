@@ -1,8 +1,20 @@
-# HTTPS in front of the web app. Caddy gets and renews the certificate itself (Let's Encrypt, falling back to
-# ZeroSSL) and redirects HTTP to HTTPS. LEDGER_HOSTNAME is ledger.<elastic-ip>.sslip.io (SSM /ledger/hostname).
+# HTTPS in front of the web app. Caddy gets and renews the certificates itself (Let's Encrypt, falling back to
+# ZeroSSL) and redirects HTTP to HTTPS. From SSM: LEDGER_HOSTNAME is ledger.<domain> (/ledger/hostname),
+# LEDGER_SITE_DOMAIN the bare domain and LEDGER_OLD_HOSTNAME the earlier ledger.<elastic-ip>.sslip.io address.
 
 {$LEDGER_HOSTNAME} {
 	encode zstd gzip
 	header Strict-Transport-Security "max-age=31536000"
 	reverse_proxy frontend:80
+}
+
+# Nothing else lives on the bare domain yet, so it (and /ledger) sends people to the app. Temporary (302), so a
+# home page can take its place later without browsers having remembered the redirect.
+{$LEDGER_SITE_DOMAIN} {
+	redir https://{$LEDGER_HOSTNAME}/ 302
+}
+
+# Earlier links and bookmarks.
+{$LEDGER_OLD_HOSTNAME} {
+	redir https://{$LEDGER_HOSTNAME}{uri} 301
 }

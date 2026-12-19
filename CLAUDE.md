@@ -22,7 +22,7 @@ writing code.** Work one phase (§10) at a time and stop at the end of each phas
 | CI | `.github/workflows/ci.yml` on every push and PR: jobs `backend` (`./mvnw -B verify`), `frontend` (lint, typecheck, test, build), then `e2e` (Compose + Playwright); on `main` only, then `images` (arm64, GHCR) and `deploy` (SSM). Check a run with `gh run list` / `gh run view --log-failed` |
 | AWS sign-in | `aws login` (short-lived credentials, region `us-east-2`; re-run when expired). Check with `aws sts get-caller-identity` |
 | Infrastructure | `cd infra/main; terraform plan` / `terraform apply` (you apply; see `infra/README.md`). One-time stack: `infra/bootstrap` |
-| Live demo | https://ledger.77.112.156.233.sslip.io (seed logins, reset daily 09:00 UTC). Shell on the server: `aws ssm start-session --target <instance id>` (`terraform -chdir=infra/main output -raw instance_id`) |
+| Live demo | https://ledger.wentzware.com (seed logins, reset daily 09:00 UTC). Shell on the server: `aws ssm start-session --target <instance id>` (`terraform -chdir=infra/main output -raw instance_id`) |
 | **Full test/check** (used by `;c`) | `cd backend; ./mvnw -B verify && cd ../frontend && npm run typecheck && docker run --rm -v "${PWD}:/src:ro" node:24-alpine sh -c "mkdir /w && cd /src && tar cf - --exclude=node_modules --exclude=dist . \| tar xf - -C /w && cd /w && npm ci --silent && npm test"` (front-end tests in Docker, see Stack) |
 | Coverage report | Produced by `verify` at `backend/target/site/jacoco/index.html`. `verify` fails below 80% line coverage in `journal`, `report`, `business` or `auth` (DESIGN.md §9) |
 
@@ -59,6 +59,9 @@ Docker must be running for the tests (Testcontainers) and for Compose.
     variable. The deploy job reads repository variables `AWS_DEPLOY_ROLE_ARN`, `LEDGER_INSTANCE_ID`, `LEDGER_URL`.
   - The live site is the `dev` seed and is wiped daily (`ledger-reset.timer`). Never remove the `caddy-data`
     volume (certificate rate limits). Terraform ignores AMI updates so the instance (and its data) isn't replaced.
+  - Domain `wentzware.com` is registered at Cloudflare, and its DNS records are added there by hand (no Terraform
+    for Cloudflare): A records for `ledger` and the bare domain, the SES DKIM CNAMEs, DMARC. Caddy serves
+    `ledger.<domain>` and redirects the bare domain and the old `ledger.<ip>.sslip.io` address to it.
   - The GitHub OIDC trust policy matches the repository's immutable subject (`repo:lancewentz@<id>/ledger@<id>`);
     a plain `repo:lancewentz/ledger` subject is refused.
 - Docker: `backend/Dockerfile` (Maven build, JRE runtime, tests skipped in the image) and `frontend/Dockerfile`
