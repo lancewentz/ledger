@@ -24,10 +24,13 @@ variable "region" {
   default = "us-east-2"
 }
 
-variable "github_repo" {
-  description = "owner/name of the GitHub repository allowed to deploy"
+# The repository uses GitHub's immutable OIDC subject, which carries the owner and repository ids, so a renamed or
+# re-created repository can't inherit the role. Check it with:
+#   gh api repos/<owner>/<repo>/actions/oidc/customization/sub   (field sub_claim_prefix)
+variable "github_sub_prefix" {
+  description = "OIDC sub claim prefix of the repository allowed to deploy"
   type        = string
-  default     = "lancewentz/ledger"
+  default     = "repo:lancewentz@282450962/ledger@1465719362"
 }
 
 data "aws_caller_identity" "current" {}
@@ -85,7 +88,7 @@ data "aws_iam_policy_document" "github_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repo}:ref:refs/heads/main"]
+      values   = ["${var.github_sub_prefix}:ref:refs/heads/main"]
     }
   }
 }

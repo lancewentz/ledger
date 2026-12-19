@@ -9,13 +9,20 @@ The goal is a simple, trustworthy core ledger that enforces real accounting rule
 can't be changed, and exact money math. One installation hosts many businesses, and each business's books are fully
 isolated from the others.
 
-**Status:** the app is complete through Phase 7, plus Phase 9 (year end):
+**Status:** all planned phases are built (0–10):
 - a REST API for accounts, journal entries, reports, businesses, roles, login, email invitations and password reset,
   and fiscal years with a lock date;
 - a React front end for all of it;
-- GitHub Actions CI that runs every test, plus Playwright end-to-end tests against the app in Docker.
+- GitHub Actions CI that runs every test, plus Playwright end-to-end tests against the app in Docker;
+- sign in with Google (optional);
+- deployment to AWS: every push to `main` that passes CI goes live.
 
-`docker compose up` runs the whole thing. AWS deployment (Phase 8) is on hold (see [Roadmap](#roadmap)).
+**Live demo:** https://ledger.77.112.156.233.sslip.io. Sign in as `demo@ledger.local` / `demo1234` (or the
+other seed logins in [`DESIGN.md`](DESIGN.md) §6.3). The demo database resets every day at 09:00 UTC, and it can't
+send email to other addresses. Some network filters block `sslip.io` addresses; try another network if it doesn't
+load.
+
+`docker compose up` runs the whole thing locally.
 
 | Dashboard | Journal entry (won't post until it balances) |
 |---|---|
@@ -109,7 +116,10 @@ Screenshots show the demo data that `docker compose up` loads.
 - GitHub Actions CI on every push and pull request: back-end tests with coverage, front-end lint, type check, tests
   and build, then both Docker images and the end-to-end tests
 - Dependabot: weekly updates for Actions, Maven, npm and Docker base images
-- AWS hosting (Phase 8, on hold)
+- AWS hosting: one EC2 instance (ARM) running Docker Compose behind Caddy (automatic HTTPS), defined in Terraform
+  ([`infra/`](infra/README.md)); email through Amazon SES; daily snapshots
+- Continuous deployment: on `main`, CI builds ARM images, pushes them to GHCR and deploys over AWS Systems Manager,
+  signing in to AWS with GitHub OIDC (no stored AWS keys, no SSH)
 
 ---
 
@@ -240,7 +250,7 @@ The project is being built in phases (details in [`DESIGN.md`](DESIGN.md) §10).
   computed live with no closing entries. A lock date that a business admin can move rejects postings into closed
   periods, in the service and in the database.
 - [x] Phase 10: sign in with Google (optional, linked on purpose, matched by Google account id)
-- [ ] Phase 8: deploy to AWS (on hold)
+- [x] Phase 8: deploy to AWS (EC2 + Docker Compose + Caddy, Terraform, SES, continuous deployment from CI)
 
 Possible next steps after that: bank CSV import and reconciliation, an audit event log, report export.
 

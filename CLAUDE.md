@@ -19,7 +19,10 @@ writing code.** Work one phase (§10) at a time and stop at the end of each phas
 | Run backend with a throwaway DB | `cd backend; ./mvnw spring-boot:test-run` (Testcontainers, no Compose needed) |
 | End-to-end tests | Start the app (`docker compose up -d --build --wait`), then `cd e2e; npm ci; npx playwright install chromium; npm test` (Chromium runs on this machine). `E2E_BASE_URL` / `MAILPIT_URL` override `localhost:3000` / `localhost:8025` |
 | Lint / test the front end here | `npm run lint` and `npm test` are blocked locally (see Stack). Run them in Linux from `frontend/`: `docker run --rm -v "${PWD}:/src:ro" node:24-alpine sh -c "mkdir /w && cd /src && tar cf - --exclude=node_modules --exclude=dist . \| tar xf - -C /w && cd /w && npm ci --silent && npm run lint && npm test"` |
-| CI | `.github/workflows/ci.yml` on every push and PR: jobs `backend` (`./mvnw -B verify`), `frontend` (lint, typecheck, test, build), then `e2e` (Compose + Playwright). Check a run with `gh run list` / `gh run view --log-failed` |
+| CI | `.github/workflows/ci.yml` on every push and PR: jobs `backend` (`./mvnw -B verify`), `frontend` (lint, typecheck, test, build), then `e2e` (Compose + Playwright); on `main` only, then `images` (arm64, GHCR) and `deploy` (SSM). Check a run with `gh run list` / `gh run view --log-failed` |
+| AWS sign-in | `aws login` (short-lived credentials, region `us-east-2`; re-run when expired). Check with `aws sts get-caller-identity` |
+| Infrastructure | `cd infra/main; terraform plan` / `terraform apply` (you apply; see `infra/README.md`). One-time stack: `infra/bootstrap` |
+| Live demo | https://ledger.77.112.156.233.sslip.io (seed logins, reset daily 09:00 UTC). Shell on the server: `aws ssm start-session --target <instance id>` (`terraform -chdir=infra/main output -raw instance_id`) |
 | **Full test/check** (used by `;c`) | `cd backend; ./mvnw -B verify && cd ../frontend && npm run typecheck && docker run --rm -v "${PWD}:/src:ro" node:24-alpine sh -c "mkdir /w && cd /src && tar cf - --exclude=node_modules --exclude=dist . \| tar xf - -C /w && cd /w && npm ci --silent && npm test"` (front-end tests in Docker, see Stack) |
 | Coverage report | Produced by `verify` at `backend/target/site/jacoco/index.html`. `verify` fails below 80% line coverage in `journal`, `report`, `business` or `auth` (DESIGN.md §9) |
 
@@ -47,6 +50,17 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   `frontend/Dockerfile`). Dependabot (`.github/dependabot.yml`) opens weekly grouped updates for Actions, Maven, npm
   (`frontend`, `e2e`) and the Dockerfiles' base images. Major updates of the `eclipse-temurin` and `node`
   images are ignored: the images stay on Java 21 and Node 24 (LTS) until an upgrade is done on purpose.
+- **Deployment (Phase 8, `infra/`, `deploy/`, `infra/README.md`).**
+  - The server runs `deploy/docker-compose.prod.yml` (saved as `/opt/ledger/docker-compose.yml`), images
+    `ghcr.io/lancewentz/ledger-{backend,frontend}:<commit sha>` built for `linux/arm64`. A new back-end setting needs
+    an entry there (and an SSM parameter in `infra/main/secrets.tf` plus a line in `deploy/ledger-up.sh` if it
+    differs per environment), not just in `docker-compose.yml`.
+  - Settings come from SSM parameters `/ledger/*`; never put a secret in the repo, a workflow or a repository
+    variable. The deploy job reads repository variables `AWS_DEPLOY_ROLE_ARN`, `LEDGER_INSTANCE_ID`, `LEDGER_URL`.
+  - The live site is the `dev` seed and is wiped daily (`ledger-reset.timer`). Never remove the `caddy-data`
+    volume (certificate rate limits). Terraform ignores AMI updates so the instance (and its data) isn't replaced.
+  - The GitHub OIDC trust policy matches the repository's immutable subject (`repo:lancewentz@<id>/ledger@<id>`);
+    a plain `repo:lancewentz/ledger` subject is refused.
 - Docker: `backend/Dockerfile` (Maven build, JRE runtime, tests skipped in the image) and `frontend/Dockerfile`
   (Node build, nginx serving `dist/` and proxying `/api/` to `backend:8080`, see `frontend/nginx.conf`). Compose ports:
   web `LEDGER_WEB_PORT` (3000), API `LEDGER_API_PORT` (8081), plus the DB/Mailpit ports above; `LEDGER_PROFILES`
@@ -229,5 +243,5 @@ Docker must be running for the tests (Testcontainers) and for Compose.
 - [x] Phase 9: year end (DESIGN.md v1.2: §5.5, §6.5), built before Phase 8
 - [x] Phase 10: sign in with Google (DESIGN.md v1.3: §5.4, §6.7). Real sign-in checked by the owner on localhost
   (2026-12-14) with a Google client in "Testing" mode
-- [ ] Phase 8: deploy to AWS (on hold: whether and where to host is undecided; a proposal for one EC2 instance with
-  Docker Compose, Terraform and SES exists but nothing is built)
+- [x] Phase 8: deploy to AWS (DESIGN.md §10 as built: one EC2 instance, Compose + Caddy, Terraform, SES sandbox,
+  deploys from CI over OIDC + SSM). Live since 2026-12-18
