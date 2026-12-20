@@ -1,8 +1,9 @@
 # Infrastructure (Phase 8)
 
 Terraform for the AWS deployment in DESIGN.md §10: one `t4g.small` EC2 instance in `us-east-2` running Docker
-Compose behind Caddy, reachable at `https://ledger.wentzware.com` (variable `domain`). The bare domain and the
-earlier `https://ledger.<elastic-ip>.sslip.io` address redirect there.
+Compose behind Caddy, reachable at `https://ledger.wentzware.com` (variable `domain`). The earlier
+`https://ledger.<elastic-ip>.sslip.io` address redirects there. The bare domain is a separate site (repo `wentzware`,
+Cloudflare Pages).
 
 | Stack | What it holds | State |
 |---|---|---|
@@ -38,17 +39,19 @@ After the main apply:
 
 ## DNS (Cloudflare)
 
-The domain is registered at Cloudflare and its records are added there by hand. Set every record to **DNS only**
+The domain is registered at Cloudflare and its records are added there by hand. Set every record below to **DNS only**
 (grey cloud): Caddy gets its own certificates, and SES must see the DKIM records as they are.
 
 | Type | Name | Value |
 |---|---|---|
 | A | `ledger` | `terraform output -raw public_ip` |
-| A | `@` (the bare domain) | the same address |
 | CNAME ×3 | from `terraform output dkim_records` | as listed there |
 | TXT | `_dmarc` | `v=DMARC1; p=none` |
 
-Add the A records **before** a deploy that changes the hostname: Caddy asks for certificates as soon as it starts,
+The zone also holds records this project doesn't own; leave them alone: the bare domain's proxied CNAME to Cloudflare
+Pages, and the Email Routing records (MX, SPF, `cf2024-1._domainkey`).
+
+Add the A record **before** a deploy that changes the hostname: Caddy asks for certificates as soon as it starts,
 and repeated failures run into the certificate authorities' rate limits. Check SES with
 `aws sesv2 get-email-identity --email-identity <domain> --query VerifiedForSendingStatus`.
 

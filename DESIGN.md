@@ -1038,7 +1038,8 @@ Complete in order. Each phase ends with passing tests and a commit.
     `deploy/docker-compose.prod.yml`: Postgres, back end (1 GB memory cap), front end, and Caddy, the only service
     with published ports (80/443). HTTPS certificates come from Let's Encrypt through Caddy. No SSH: shell access
     and deploys go through SSM. An Elastic IP gives the server a fixed address; the site is `ledger.wentzware.com` (domain at Cloudflare, DNS
-    records added by hand; the bare domain and the first address, `ledger.<ip>.sslip.io`, redirect to it).*
+    records added by hand; the first address, `ledger.<ip>.sslip.io`, redirects to it; the bare domain is a separate site on
+    Cloudflare Pages).*
   - *Terraform in `infra/`: `bootstrap/` (S3 state bucket, GitHub OIDC provider and deploy role; local state) and
     `main/` (network, instance, instance role, SSM parameters, SES, snapshots; state in S3 with S3 locking).*
   - *The public site is a demo: the `dev` profile with every seed login (§6.3), including the system admin. Because

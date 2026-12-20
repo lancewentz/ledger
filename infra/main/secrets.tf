@@ -21,7 +21,6 @@ locals {
   plain_parameters = {
     "app-base-url" = "https://${local.hostname}"
     "hostname"     = local.hostname
-    "site-domain"  = var.domain
     "old-hostname" = local.old_hostname
     "mail-host"    = "email-smtp.${var.region}.amazonaws.com"
     "mail-port"    = "587"

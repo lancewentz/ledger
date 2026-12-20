@@ -20,7 +20,6 @@ param() {
 
 # Plain assignments, so a failed lookup stops the script (set -e ignores failures inside a heredoc).
 hostname=$(param hostname)
-site_domain=$(param site-domain)
 old_hostname=$(param old-hostname)
 app_base_url=$(param app-base-url)
 db_password=$(param db-password)
@@ -35,7 +34,6 @@ umask 077
 cat > .env.new <<EOF
 LEDGER_IMAGE_TAG='$tag'
 LEDGER_HOSTNAME='$hostname'
-LEDGER_SITE_DOMAIN='$site_domain'
 LEDGER_OLD_HOSTNAME='$old_hostname'
 LEDGER_APP_BASE_URL='$app_base_url'
 LEDGER_DB_PASSWORD='$db_password'

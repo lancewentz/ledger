@@ -38,7 +38,7 @@ variable "instance_type" {
 }
 
 variable "domain" {
-  description = "Domain registered at Cloudflare (DNS records added there by hand, see infra/README.md). The app is ledger.<domain>; the bare domain redirects to it, and mail comes from noreply@<domain>"
+  description = "Domain registered at Cloudflare (DNS records added there by hand, see infra/README.md). The app is ledger.<domain>, the bare domain is a separate site on Cloudflare Pages, and mail comes from noreply@<domain>"
   type        = string
   default     = "wentzware.com"
 }

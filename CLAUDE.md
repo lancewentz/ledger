@@ -60,8 +60,9 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   - The live site is the `dev` seed and is wiped daily (`ledger-reset.timer`). Never remove the `caddy-data`
     volume (certificate rate limits). Terraform ignores AMI updates so the instance (and its data) isn't replaced.
   - Domain `wentzware.com` is registered at Cloudflare, and its DNS records are added there by hand (no Terraform
-    for Cloudflare): A records for `ledger` and the bare domain, the SES DKIM CNAMEs, DMARC. Caddy serves
-    `ledger.<domain>` and redirects the bare domain and the old `ledger.<ip>.sslip.io` address to it.
+    for Cloudflare): the A record for `ledger`, the SES DKIM CNAMEs, DMARC. Caddy serves `ledger.<domain>` and
+    redirects the old `ledger.<ip>.sslip.io` address to it. The bare domain is the separate `wentzware` site
+    (Cloudflare Pages, repo `../wentzware`), which redirects `/ledger` to the app.
   - The GitHub OIDC trust policy matches the repository's immutable subject (`repo:lancewentz@<id>/ledger@<id>`);
     a plain `repo:lancewentz/ledger` subject is refused.
 - Docker: `backend/Dockerfile` (Maven build, JRE runtime, tests skipped in the image) and `frontend/Dockerfile`

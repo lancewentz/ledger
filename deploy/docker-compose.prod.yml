@@ -64,7 +64,6 @@ services:
       - frontend
     environment:
       LEDGER_HOSTNAME: ${LEDGER_HOSTNAME:?}
-      LEDGER_SITE_DOMAIN: ${LEDGER_SITE_DOMAIN:?}
       LEDGER_OLD_HOSTNAME: ${LEDGER_OLD_HOSTNAME:?}
     ports:
       - "80:80"
