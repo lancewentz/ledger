@@ -1,11 +1,13 @@
 package com.lance.ledger.auth;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -44,5 +46,13 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
 			SELECT id FROM app_user WHERE system_admin AND status <> 'DEACTIVATED' ORDER BY id FOR UPDATE
 			""", nativeQuery = true)
 	List<Long> lockRemainingSystemAdmins();
+
+	/**
+	 * Stores the time of a successful login (V12). A plain UPDATE of one column, so it changes neither
+	 * {@code updated_at} nor {@code credentials_changed_at}; pending entity changes are flushed first.
+	 */
+	@Modifying(flushAutomatically = true)
+	@Query(value = "UPDATE app_user SET last_login_at = :at WHERE id = :id", nativeQuery = true)
+	void recordLogin(@Param("id") long id, @Param("at") Instant at);
 
 }

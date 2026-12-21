@@ -1,11 +1,11 @@
 # Ledger — Double-Entry Accounting System
 
-**Design Document — v1.3**
+**Design Document — v1.4**
 **Author:** Lance
 **Status:** v1.0 implemented through Phase 4. v1.1 (multiple businesses, roles, invitations) approved and implemented
 through Phase 7 (CI and end-to-end tests). v1.2 (fiscal year and year end) implemented as Phase 9, which was built
-before Phase 8. v1.3 (sign in with Google) is Phase 10. Phase 8 (AWS deployment) followed, last. Notes
-marked *as built* record where the implementation differs from the original text.
+before Phase 8. v1.3 (sign in with Google) is Phase 10. Phase 8 (AWS deployment) followed. v1.4 (usage statistics for
+system admins) is Phase 11. Notes marked *as built* record where the implementation differs from the original text.
 
 ### Revision history
 
@@ -15,6 +15,7 @@ marked *as built* record where the implementation differs from the original text
 | 1.1 | Online app hosting many businesses: shared tables with `business_id` plus PostgreSQL row-level security; three roles (system admin, business admin, user); users can belong to several businesses; email invitations and password reset; business suspension. Phase 5 is split into 5a–5c. Changed sections: §1, §2, §3, §4, §5.2, §5.4 (new), §6.3, §6.4 (new), §7, §8, §9, §10, §11, §12. |
 | 1.2 | Fiscal year and year end, replacing stretch goal "period close": a per-business fiscal year-end month, a designated Retained Earnings account, a **computed** year-end close (reports split equity into retained earnings and current-year net income; no closing entries are posted), and a **lock date** that rejects postings into closed periods (R11). New Phase 9 after Phase 8. Changed sections: §1, §5.2, §5.3, §5.4, §5.5 (new), §6.5 (new), §7.3, §7.4, §7.5, §7.7, §8, §9, §10, §11, §12. |
 | 1.3 | Sign in with Google (OpenID Connect, authorization code flow with PKCE, completed by the back end). A Google account is linked to a user on purpose (when accepting an invitation, or from My account with the current password) and matched only by Google's subject id, never by email. Users may sign in with a password, Google, or both. Off unless configured. New Phase 10. Changed sections: §1.2, §3, §5.4, §6.7 (new), §7, §8.1, §9, §10, §12. |
+| 1.4 | Usage statistics for system admins: each user's last login time, and per business the entries posted in the last 30 days, in total, and when last. Counts and timestamps only; a system admin still never sees a business's books. New Phase 11. Changed sections: §6.8 (new), §7.6, §8.1, §9, §10, §12. |
 
 ---
 
@@ -648,6 +649,31 @@ ALTER TABLE app_user
 
 No dev seed change: a linked Google account can't be used without a real Google client.
 
+### 6.8 Usage Statistics (V12) *(new in v1.4)*
+
+```sql
+-- V12__usage.sql (abridged)
+ALTER TABLE app_user ADD COLUMN last_login_at TIMESTAMPTZ;   -- NULL = never logged in
+CREATE INDEX idx_journal_entry_business_created ON journal_entry (business_id, created_at);
+
+CREATE FUNCTION business_activity(p_since TIMESTAMPTZ)
+RETURNS TABLE (business_id BIGINT, entries_since BIGINT, total_entries BIGINT, last_posted_at TIMESTAMPTZ)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$ ... $$;
+REVOKE ALL ON FUNCTION business_activity(TIMESTAMPTZ) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION business_activity(TIMESTAMPTZ) TO ledger_app;
+```
+
+- **Last login.** Set to the current time by every successful login: password, Google, and accepting an invitation
+  with either (they log the user in). One column, overwritten each time; no login history is kept. A failed login
+  records nothing. It is a plain `UPDATE` of that column, so `updated_at` and `credentials_changed_at` (A7) don't
+  change. Staying signed in with an unexpired token is not a new login.
+- **Business activity.** Row-level security (§6.4) shows `ledger_app` only the business in scope, and system-admin
+  requests have none, so they can't count journal entries themselves. `business_activity` runs as its owner, which RLS
+  does not apply to, and returns only counts and the latest posting time per business (entries are counted by
+  `created_at`, when they were posted, not by entry date). Only `ledger_app` may call it. `ledger_app` still sees no
+  journal rows directly.
+- No dev seed change: last logins fill in as people sign in, so the live demo never shows made-up activity.
+
 ---
 
 ## 7. REST API
@@ -791,7 +817,8 @@ All paths below are under `/businesses/{businessId}`. Any member can `GET`; the 
 
 ### 7.6 System administration *(new in v1.1)*
 
-All paths below are under `/admin` and need a system admin (else 403). None of them return accounting data.
+All paths below are under `/admin` and need a system admin (else 403). None of them return accounting data: no
+amounts, accounts or entry descriptions. *(v1.4)* The usage endpoints return counts and timestamps only.
 
 | Method | Path | Description |
 |---|---|---|
@@ -804,11 +831,13 @@ All paths below are under `/admin` and need a system admin (else 403). None of t
 | GET | `/admin/businesses/{id}/members` | Member list, as §7.5 |
 | POST | `/admin/businesses/{id}/admins` | Add a business admin `{email, displayName}` (lockout repair) → 200 with the member. An existing member is promoted and reactivated |
 | POST | `/admin/businesses/{id}/members/{userId}/resend-invitation` | As §7.5 *(Phase 5c)* |
-| GET | `/admin/users` | List all users: `[{id, email, displayName, status, systemAdmin, businessCount, googleConnected}]` (`googleConnected` *v1.3*). Filters: `status`, `systemAdmin`, `q` |
+| GET | `/admin/users` | List all users: `[{id, email, displayName, status, systemAdmin, businessCount, googleConnected, lastLoginAt}]` (`googleConnected` *v1.3*; `lastLoginAt` *v1.4*, null = never). Filters: `status`, `systemAdmin`, `q`. Sort also by `lastLoginAt`, where never counts as the oldest (first ascending, last descending) |
 | POST | `/admin/users/{id}/deactivate` | Deactivate globally (A4, A5) |
 | POST | `/admin/users/{id}/activate` | Back to `ACTIVE` (or `INVITED` if it never set a password or linked Google) |
 | POST | `/admin/users/{id}/resend-invitation` | New activation link for any `INVITED` user, including an invited system admin; 409 otherwise *(added when built: otherwise an invited system admin whose link expired could not be repaired)* |
 | POST | `/admin/system-admins` | Invite a system admin `{email, displayName}`. Existing email → 409 (A6) |
+| GET | `/admin/usage` | *(v1.4)* `{activeUsers, usersLoggedInLast7Days, usersLoggedInLast30Days, invitedUsers, activeBusinesses, businessesPostedLast30Days, entriesPostedLast30Days}`. User counts leave out system admins; the 30-day window is fixed |
+| GET | `/admin/usage/businesses` | *(v1.4)* Paginated `[{id, name, status, memberCount, entriesLast30Days, totalEntries, lastPostedAt}]` (`lastPostedAt` null = never posted). Filters: `status`, `q`. Sort: `name`, `status`, `memberCount`, `entriesLast30Days`, `totalEntries`, `lastPostedAt` (default ascending, never posted first) |
 
 ### 7.7 Status Codes
 
@@ -848,7 +877,8 @@ All paths below are under `/admin` and need a system admin (else 403). None of t
 | `/b/:businessId/members` | Member list; invite, change role, deactivate, resend (actions shown to business admins only) |
 | `/b/:businessId/settings` | *(v1.2)* Fiscal year-end month, Retained Earnings account (EQUITY accounts only), lock date with a "Lock through end of last fiscal year" shortcut and who last changed it. Editable by business admins, read-only for users. Warns that changing the month or account re-splits equity on all reports |
 | `/admin/businesses`, `/admin/businesses/:id` | Business list, onboarding form, suspend/reactivate, members, add admin |
-| `/admin/users` | User list, deactivate/reactivate, invite system admin |
+| `/admin/users` | User list, deactivate/reactivate, invite system admin. *(v1.4)* Last login column ("Never" if none) and a sort by last login |
+| `/admin/usage` | *(v1.4)* Usage: tiles for users logged in (7 and 30 days, out of active users), pending invitations (links to the invited users), businesses that posted and entries posted in the last 30 days; then a business activity table with search, status filter and sort |
 | `/account` | Own display name and password. *(v1.3)* Sign-in methods: connect or disconnect Google |
 
 ### 8.2 Journal Entry Form (key UX)
@@ -916,7 +946,7 @@ All paths below are under `/admin` and need a system admin (else 403). None of t
 v1.0 workarounds (unique codes per test, future-year dates) are no longer needed for new tests.
 
 Target at least 80% line coverage on `journal` and `report` packages (JaCoCo). From Phase 5 on, also `business` and
-`auth`.
+`auth`; from Phase 11, `usage`.
 
 ---
 
@@ -1146,6 +1176,25 @@ Complete in order. Each phase ends with passing tests and a commit.
   - The owner signs in with a real Google client on localhost (manual; not possible in CI).
 - *As built:* all of the above passed; the owner's real sign-in on localhost worked on 2026-12-14.
 
+### Phase 11 — Usage Statistics *(v1.4)*
+- **Schema:** V12 (§6.8).
+- **Back end:**
+  - `auth`: `AuthService` records `last_login_at` for every successful login (`AppUserRepository.recordLogin`);
+    `login` and Google login become read-write transactions. The admin user list gains `lastLoginAt` and its sort.
+  - New package `usage`: `UsageRepository` (SQL over `business_activity`, sort properties mapped to fixed SQL),
+    `UsageService` (the window from the injected `Clock`), `UsageController` (§7.6).
+- **Front end:** a Usage tab under `/admin` (§8.1); the Last login column and sort on the Users tab.
+- **Done when:**
+  - Integration tests: each login path (password, Google, activation by password and by Google) sets
+    `last_login_at`, a failed login doesn't, and the other timestamps don't move; sorting users by last login; the usage
+    summary and business list (counts, never-posted rows, sorts, filters, paging, 400 for an unknown sort, 403 for
+    non-system-admins); the window counts entries by when they were posted; `ledger_app` still sees no journal rows
+    without a business in scope, and only it may call `business_activity`.
+  - Front-end tests cover the Usage page and the Users page's new column.
+  - The end-to-end onboarding test also checks that the system admin sees the new admin's login and the new business
+    on the Users and Usage tabs.
+  - Coverage stays at 80% or more in `auth` and `usage`.
+
 ---
 
 ## 11. Stretch Goals (after v1)
@@ -1185,4 +1234,5 @@ Pick one or two. Each adds a résumé-relevant skill.
 | Computed year-end close, no closing entries *(v1.2)* | Matches "no stored balances": reports split equity at the fiscal year start on the fly, so income statements for past years stay intact, back-dated postings need no re-closing, and nothing special-cases a "closing" entry kind. QuickBooks and Xero work the same way |
 | Google sign-in by code flow + PKCE, finished on the back end *(v1.3)* | No third-party script runs on the origin that holds the session token; the client secret stays on the server; `state`, `nonce` and PKCE stop login CSRF and code or token replay |
 | Google accounts linked on purpose, matched by `sub`, never by email *(v1.3)* | A Google account can stay "verified" for an address its owner has lost; linking by invitation link or current password ties it to someone who proved control of the Ledger account |
+| Usage counted through one `SECURITY DEFINER` function, not by relaxing row-level security *(v1.4)* | RLS stays the rule for every query the application writes; the one exception is a reviewed function that can only return counts and a timestamp per business |
 | Lock date checked inside the entry-numbering trigger *(v1.2)* | The business row lock that serializes numbering also serializes posting against lock changes, so no posting slips into a period locked by an earlier commit |

@@ -83,6 +83,7 @@ class GoogleSignInApiTests {
 	@Test
 	void linkedUserSignsInWithGoogle() throws Exception {
 		var subject = link(userId);
+		assertThat(TestAuth.lastLoginAt(jdbc, email)).isNull();
 
 		var json = googleLogin(google.codeFor(subject))
 			.andExpect(status().isOk())
@@ -91,6 +92,7 @@ class GoogleSignInApiTests {
 			.andExpect(jsonPath("$.user.googleConnected").value(true))
 			.andExpect(jsonPath("$.businesses[0].id").value(business))
 			.andReturn().getResponse().getContentAsString();
+		assertThat(TestAuth.lastLoginAt(jdbc, email)).isNotNull();
 
 		anonymous.perform(get(AUTH + "/me").with(TestAuth.bearer(JsonPath.read(json, "$.token"))))
 			.andExpect(status().isOk())
@@ -160,6 +162,7 @@ class GoogleSignInApiTests {
 
 		assertThat(jdbc.queryForObject("SELECT status FROM app_user WHERE email = ?", String.class,
 				Emails.normalize(invitee))).isEqualTo("ACTIVE");
+		assertThat(TestAuth.lastLoginAt(jdbc, Emails.normalize(invitee))).isNotNull();
 		googleLogin(google.codeFor(subject)).andExpect(status().isOk());
 		// The invitation is used up.
 		activateWithGoogle(token, "Again", google.codeForNewAccount())

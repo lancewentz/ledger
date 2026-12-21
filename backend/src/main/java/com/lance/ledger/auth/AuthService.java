@@ -69,6 +69,8 @@ public class AuthService {
 		this.dummyHash = passwords.encode(UUID.randomUUID().toString());
 	}
 
+	/** Read-write: a successful login records {@code last_login_at} (V12). */
+	@Transactional
 	public LoginResponse login(String email, String password) {
 		var user = users.findByEmail(Emails.normalize(email)).orElse(null);
 		var hash = user == null || user.getPasswordHash() == null ? dummyHash : user.getPasswordHash();
@@ -182,6 +184,7 @@ public class AuthService {
 	 * unlinked Google account is 401 {@code google-not-linked}, a linked user who is not ACTIVE the usual
 	 * {@code invalid-credentials}.
 	 */
+	@Transactional
 	public LoginResponse loginWithGoogle(String code, String codeVerifier, String nonce) {
 		requireGoogle();
 		var identity = google.exchange(code, codeVerifier, nonce);
@@ -299,7 +302,9 @@ public class AuthService {
 		}
 	}
 
+	/** Every successful login ends here (password, Google, or accepting an invitation either way). */
 	private LoginResponse loggedIn(AppUser user) {
+		users.recordLogin(user.getId(), clock.instant());
 		var token = tokens.issue(user);
 		return new LoginResponse(token.token(), token.expiresAt(), UserResponse.from(user), businessesOf(user));
 	}

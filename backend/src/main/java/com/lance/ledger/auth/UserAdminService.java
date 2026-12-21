@@ -1,11 +1,14 @@
 package com.lance.ledger.auth;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,9 +27,12 @@ import com.lance.ledger.common.Search;
 @Transactional(readOnly = true)
 public class UserAdminService {
 
-	/** One row of the system-admin user list. {@code businessCount} counts active memberships. */
+	/**
+	 * One row of the system-admin user list. {@code businessCount} counts active memberships; {@code lastLoginAt} is null
+	 * if the user has never logged in (v1.4).
+	 */
 	public record UserSummary(Long id, String email, String displayName, UserStatus status, boolean systemAdmin,
-			long businessCount, boolean googleConnected) {
+			long businessCount, boolean googleConnected, Instant lastLoginAt) {
 	}
 
 	static final String SYSTEM_ADMIN_ROLE = "system administrator";
@@ -47,7 +53,7 @@ public class UserAdminService {
 	}
 
 	public Page<UserSummary> list(UserStatus status, Boolean systemAdmin, String q, Pageable pageable) {
-		var page = users.search(status, systemAdmin, Search.likePattern(q), pageable);
+		var page = users.search(status, systemAdmin, Search.likePattern(q), neverLoggedInIsOldest(pageable));
 		var counts = businessCounts(page.map(AppUser::getId).getContent());
 		return page.map(u -> summary(u, counts));
 	}
@@ -97,6 +103,17 @@ public class UserAdminService {
 		return summary(user);
 	}
 
+	/**
+	 * Sorting by {@code lastLoginAt}: users who never logged in count as the oldest, so they come first ascending and
+	 * last descending. PostgreSQL's default does the opposite (NULL sorts as the largest value).
+	 */
+	static Pageable neverLoggedInIsOldest(Pageable pageable) {
+		var orders = pageable.getSort().stream()
+			.map(o -> !o.getProperty().equals("lastLoginAt") ? o : o.isAscending() ? o.nullsFirst() : o.nullsLast())
+			.toList();
+		return PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), Sort.by(orders));
+	}
+
 	private AppUser find(long id) {
 		return users.findById(id).orElseThrow(() -> new NotFoundException("User", id));
 	}
@@ -107,7 +124,8 @@ public class UserAdminService {
 
 	private static UserSummary summary(AppUser user, Map<Long, Long> businessCounts) {
 		return new UserSummary(user.getId(), user.getEmail(), user.getDisplayName(), user.getStatus(),
-				user.isSystemAdmin(), businessCounts.getOrDefault(user.getId(), 0L), user.isGoogleConnected());
+				user.isSystemAdmin(), businessCounts.getOrDefault(user.getId(), 0L), user.isGoogleConnected(),
+				user.getLastLoginAt());
 	}
 
 	private Map<Long, Long> businessCounts(List<Long> userIds) {

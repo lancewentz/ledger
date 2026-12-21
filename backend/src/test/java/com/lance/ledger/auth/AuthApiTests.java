@@ -100,6 +100,23 @@ class AuthApiTests {
 	}
 
 	@Test
+	void aSuccessfulLoginRecordsItsTimeAndChangesNothingElse() throws Exception {
+		login(email, "wrong-password").andExpect(status().isUnauthorized());
+		assertThat(TestAuth.lastLoginAt(jdbc, email)).as("a failed login records nothing").isNull();
+		var before = jdbc.queryForMap("SELECT updated_at, credentials_changed_at FROM app_user WHERE id = ?", userId);
+		var start = Instant.now();
+
+		var token = JsonPath.<String>read(login(email, TestAuth.PASSWORD).andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString(), "$.token");
+
+		assertThat(TestAuth.lastLoginAt(jdbc, email)).isBetween(start.minusSeconds(1), Instant.now());
+		assertThat(jdbc.queryForMap("SELECT updated_at, credentials_changed_at FROM app_user WHERE id = ?", userId))
+			.as("recording the login leaves the row's other timestamps alone").isEqualTo(before);
+		// The token issued with it still works: credentials_changed_at (A7) did not move.
+		mvc.perform(get(AUTH + "/me").with(TestAuth.bearer(token))).andExpect(status().isOk());
+	}
+
+	@Test
 	void everyLoginFailureIsTheSame401() throws Exception {
 		var invited = TestAuth.uniqueEmail("invited");
 		jdbc.update("INSERT INTO app_user (email, display_name, status) VALUES (?, 'Invited', 'INVITED')", invited);

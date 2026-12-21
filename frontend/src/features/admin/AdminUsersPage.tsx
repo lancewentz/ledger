@@ -23,6 +23,7 @@ import {
   th,
   thRight,
 } from '../../components/ui'
+import { formatInstant } from '../../lib/dates'
 import { userStatusLabel } from '../../lib/labels'
 import { useSession } from '../auth/AuthContext'
 import { InviteForm } from '../members/MemberParts'
@@ -41,6 +42,7 @@ export function AdminUsersPage() {
     q: params.get('q') ?? undefined,
     status: params.get('status') ?? undefined,
     systemAdmin: params.get('systemAdmin') === 'true' ? true : undefined,
+    sort: params.get('sort') ?? undefined,
     page: Number(params.get('page') ?? 0),
     size: 20,
   }
@@ -113,6 +115,14 @@ export function AdminUsersPage() {
           />
           System admins only
         </label>
+        <div className="w-56">
+          {/* Users who never logged in count as the oldest login. */}
+          <Select aria-label="Sort" value={filter.sort ?? ''} onChange={(e) => update({ sort: e.target.value })}>
+            <option value="">Email</option>
+            <option value="lastLoginAt,desc">Last login, newest first</option>
+            <option value="lastLoginAt">Last login, oldest first</option>
+          </Select>
+        </div>
       </form>
       <div className="mb-4 space-y-2">
         {notice && <Notice tone="success">{notice}</Notice>}
@@ -136,6 +146,7 @@ export function AdminUsersPage() {
                   <th className={th}>Email</th>
                   <th className={th}>Status</th>
                   <th className={thRight}>Businesses</th>
+                  <th className={th}>Last login</th>
                   <th className={th} />
                 </tr>
               </thead>
@@ -153,6 +164,9 @@ export function AdminUsersPage() {
                       </Badge>
                     </td>
                     <td className={tdRight}>{u.systemAdmin ? '—' : u.businessCount}</td>
+                    <td className={`${td} whitespace-nowrap text-slate-500`}>
+                      {u.lastLoginAt ? formatInstant(u.lastLoginAt) : 'Never'}
+                    </td>
                     <td className={`${td} text-right whitespace-nowrap`}>
                       {u.status === 'INVITED' && (
                         <Button variant="ghost" small onClick={() => act.mutate({ kind: 'resend', user: u })}>

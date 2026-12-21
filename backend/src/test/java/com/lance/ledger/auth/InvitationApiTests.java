@@ -63,6 +63,7 @@ class InvitationApiTests {
 		assertThat(mail.subject()).isEqualTo("You're invited to Ledger");
 		assertThat(mail.body()).contains(businessName(), "http://localhost:5173/activate?token=", "7 days");
 		var token = RecordingMailer.tokenIn(mail);
+		assertThat(TestAuth.lastLoginAt(jdbc, email)).isNull();
 
 		var json = activate(token, " Ivy Invitee ", "a long passphrase")
 			.andExpect(status().isOk())
@@ -72,6 +73,8 @@ class InvitationApiTests {
 			.andExpect(jsonPath("$.businesses[0].id").value(business))
 			.andExpect(jsonPath("$.businesses[0].role").value("USER"))
 			.andReturn().getResponse().getContentAsString();
+		// Accepting an invitation logs the user in, so it counts as a login (V12).
+		assertThat(TestAuth.lastLoginAt(jdbc, email)).isNotNull();
 
 		anonymous.perform(get(TestBusinesses.path(business) + "/accounts")
 				.with(TestAuth.bearer(JsonPath.read(json, "$.token"))))

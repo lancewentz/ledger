@@ -10,6 +10,7 @@ import type {
   AdminInviteRequest,
   BalanceSheet,
   Business,
+  BusinessActivity,
   BusinessSettings,
   BusinessCreateRequest,
   GoogleCode,
@@ -30,6 +31,7 @@ import type {
   SettingsRequest,
   TokenResponse,
   TrialBalance,
+  UsageSummary,
   UserSummary,
 } from './types'
 
@@ -158,6 +160,16 @@ export interface UserFilter extends Query {
   q?: string
   page?: number
   size?: number
+  /** e.g. `lastLoginAt,desc`; the server checks the property. */
+  sort?: string
+}
+
+export interface ActivityFilter extends Query {
+  status?: string
+  q?: string
+  page?: number
+  size?: number
+  sort?: string
 }
 
 export const adminApi = {
@@ -181,4 +193,7 @@ export const adminApi = {
     request<UserSummary>(`/admin/users/${id}/resend-invitation`, { method: 'POST' }),
   inviteSystemAdmin: (body: AdminInviteRequest) =>
     request<UserSummary>('/admin/system-admins', { method: 'POST', body }),
+  usage: () => request<UsageSummary>('/admin/usage'),
+  usageBusinesses: (filter: ActivityFilter = {}) =>
+    request<PageResponse<BusinessActivity>>('/admin/usage/businesses', { query: filter }),
 }

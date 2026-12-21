@@ -1,5 +1,6 @@
 // DESIGN.md §9: a system admin onboards a business → the invitation link (read from Mailpit) → activate → the new
-// business admin works in that business and can sign in again with the new password.
+// business admin works in that business and can sign in again with the new password. The system admin then sees that
+// login and the (still empty) business on the Users and Usage tabs (v1.4).
 
 import { expect, test } from '@playwright/test'
 
@@ -52,5 +53,26 @@ test('an onboarded business admin activates by email and signs in to the new bus
     await signIn(page, admin.email, admin.password)
     await expect(page).toHaveURL(/\/b\/\d+$/)
     await expect(page.getByRole('banner')).toContainText(businessName)
+  })
+
+  await test.step("the system admin sees the new admin's login and the business's activity", async () => {
+    await signOut(page)
+    await signIn(page, SYSTEM_ADMIN.email, SYSTEM_ADMIN.password)
+    const tabs = page.getByRole('navigation', { name: 'System admin' })
+
+    await tabs.getByRole('link', { name: 'Usage' }).click()
+    await expect(page.getByRole('heading', { name: 'Usage' })).toBeVisible()
+    await page.getByLabel('Search businesses').fill(businessName)
+    await page.getByRole('button', { name: 'Search' }).click()
+    const business = page.getByRole('row').filter({ has: page.getByRole('link', { name: businessName }) })
+    // Business, Status, Members, Entries 30 days, Entries all time, Last posted.
+    await expect(business.getByRole('cell')).toHaveText([businessName, 'Active', '1', '0', '0', 'Never'])
+
+    await tabs.getByRole('link', { name: 'Users' }).click()
+    await page.getByLabel('Search users').fill(admin.email)
+    await page.getByRole('button', { name: 'Search' }).click()
+    const user = page.getByRole('row').filter({ hasText: admin.email })
+    await expect(user).toBeVisible()
+    await expect(user).not.toContainText('Never')
   })
 })

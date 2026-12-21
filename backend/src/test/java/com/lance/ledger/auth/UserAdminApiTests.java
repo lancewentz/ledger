@@ -74,6 +74,29 @@ class UserAdminApiTests {
 	}
 
 	@Test
+	void listShowsLastLoginAndSortsByIt() throws Exception {
+		long never = TestAuth.createUser(jdbc, prefix + "-never", false);
+		long loggedIn = TestAuth.createUser(jdbc, prefix + "-loggedin", false);
+		TestAuth.anonymousMvc(context).perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+			.content("{\"email\": \"%s\", \"password\": \"%s\"}".formatted(TestAuth.emailOf(jdbc, loggedIn),
+					TestAuth.PASSWORD)))
+			.andExpect(status().isOk());
+
+		// Never logged in counts as the oldest: last when descending, first when ascending. (The system admin's
+		// MockMvc token is issued directly, not by logging in, so it has no login either.)
+		mvc.perform(get(USERS).param("q", prefix).param("sort", "lastLoginAt,desc"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.content", hasSize(3)))
+			.andExpect(jsonPath("$.content[0].id").value(loggedIn))
+			.andExpect(jsonPath("$.content[0].lastLoginAt").isString());
+		mvc.perform(get(USERS).param("q", prefix).param("sort", "lastLoginAt"))
+			.andExpect(jsonPath("$.content[2].id").value(loggedIn));
+		mvc.perform(get(USERS).param("q", prefix + "-never"))
+			.andExpect(jsonPath("$.content[0].id").value(never))
+			.andExpect(jsonPath("$.content[0].lastLoginAt").isEmpty());
+	}
+
+	@Test
 	void deactivatingAUserStopsTheirTokensAndReactivatingRestoresThem() throws Exception {
 		long business = TestBusinesses.create(jdbc);
 		long member = TestAuth.createUser(jdbc, prefix + "-member", false);

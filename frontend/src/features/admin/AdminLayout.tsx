@@ -7,11 +7,14 @@ export function AdminLayout() {
   return (
     <>
       <TabBar label="System admin">
-        <Tab to="/admin/businesses" span="col-span-6">
+        <Tab to="/admin/businesses" span="col-span-4">
           Businesses
         </Tab>
-        <Tab to="/admin/users" span="col-span-6">
+        <Tab to="/admin/users" span="col-span-4">
           Users
+        </Tab>
+        <Tab to="/admin/usage" span="col-span-4">
+          Usage
         </Tab>
       </TabBar>
       <Outlet />

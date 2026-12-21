@@ -2,6 +2,8 @@ package com.lance.ledger.auth;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
+import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -47,6 +49,12 @@ public final class TestAuth {
 
 	public static String emailOf(JdbcTemplate jdbc, long userId) {
 		return jdbc.queryForObject("SELECT email FROM app_user WHERE id = ?", String.class, userId);
+	}
+
+	/** The stored {@code last_login_at} (V12) of the user with this (lower-case) email, or null. */
+	public static Instant lastLoginAt(JdbcTemplate jdbc, String email) {
+		var at = jdbc.queryForObject("SELECT last_login_at FROM app_user WHERE email = ?", OffsetDateTime.class, email);
+		return at == null ? null : at.toInstant();
 	}
 
 	/** A real token for the user, as {@code POST /auth/login} would issue. */

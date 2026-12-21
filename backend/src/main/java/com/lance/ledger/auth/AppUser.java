@@ -51,6 +51,13 @@ public class AppUser {
 	@Column(name = "credentials_changed_at", nullable = false)
 	private Instant credentialsChangedAt;
 
+	/**
+	 * Time of the last successful login (V12), or null if never. Written only by
+	 * {@link AppUserRepository#recordLogin}, so saving the entity never touches it (and never bumps {@code updatedAt}).
+	 */
+	@Column(name = "last_login_at", insertable = false, updatable = false)
+	private Instant lastLoginAt;
+
 	@CreationTimestamp
 	@Column(name = "created_at", nullable = false, updatable = false)
 	private Instant createdAt;
@@ -152,6 +159,10 @@ public class AppUser {
 
 	public Instant getCredentialsChangedAt() {
 		return credentialsChangedAt;
+	}
+
+	public Instant getLastLoginAt() {
+		return lastLoginAt;
 	}
 
 	public Instant getCreatedAt() {

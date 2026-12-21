@@ -30,7 +30,7 @@ import jakarta.validation.Valid;
 @Tag(name = "Admin: users")
 public class UserAdminController {
 
-	private static final List<String> SORTABLE = List.of("email", "displayName", "status", "createdAt");
+	private static final List<String> SORTABLE = List.of("email", "displayName", "status", "createdAt", "lastLoginAt");
 
 	private final UserAdminService service;
 

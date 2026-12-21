@@ -138,7 +138,7 @@
 				<artifactId>spring-boot-maven-plugin</artifactId>
 			</plugin>
 			<!-- Coverage (DESIGN.md §9): report at target/site/jacoco/index.html; verify fails below 80% line
-			     coverage in the journal and report packages. -->
+			     coverage in the journal, report, business, auth and usage packages. -->
 			<plugin>
 				<groupId>org.jacoco</groupId>
 				<artifactId>jacoco-maven-plugin</artifactId>
@@ -172,6 +172,7 @@
 										<include>com.lance.ledger.report</include>
 										<include>com.lance.ledger.business</include>
 										<include>com.lance.ledger.auth</include>
+										<include>com.lance.ledger.usage</include>
 									</includes>
 									<limits>
 										<limit>

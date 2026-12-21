@@ -24,7 +24,7 @@ writing code.** Work one phase (§10) at a time and stop at the end of each phas
 | Infrastructure | `cd infra/main; terraform plan` / `terraform apply` (you apply; see `infra/README.md`). One-time stack: `infra/bootstrap` |
 | Live demo | https://ledger.wentzware.com (seed logins, reset daily 09:00 UTC). Shell on the server: `aws ssm start-session --target <instance id>` (`terraform -chdir=infra/main output -raw instance_id`) |
 | **Full test/check** (used by `;c`) | `cd backend; ./mvnw -B verify && cd ../frontend && npm run typecheck && docker run --rm -v "${PWD}:/src:ro" node:24-alpine sh -c "mkdir /w && cd /src && tar cf - --exclude=node_modules --exclude=dist . \| tar xf - -C /w && cd /w && npm ci --silent && npm test"` (front-end tests in Docker, see Stack) |
-| Coverage report | Produced by `verify` at `backend/target/site/jacoco/index.html`. `verify` fails below 80% line coverage in `journal`, `report`, `business` or `auth` (DESIGN.md §9) |
+| Coverage report | Produced by `verify` at `backend/target/site/jacoco/index.html`. `verify` fails below 80% line coverage in `journal`, `report`, `business`, `auth` or `usage` (DESIGN.md §9) |
 
 Docker must be running for the tests (Testcontainers) and for Compose.
 
@@ -85,7 +85,7 @@ Docker must be running for the tests (Testcontainers) and for Compose.
 - Hibernate `ddl-auto: validate`: the schema comes only from Flyway migrations in
   `backend/src/main/resources/db/migration`. Never edit a committed migration.
 - Seed data lives in `db/seed` (V5, V6_1, V7_1, V9_1, V9_2, V10_1) and loads only under the `dev` profile
-  (`application-dev.yml` adds that Flyway location). The next schema migration is V12; never reuse V5. A dev seed that depends on schema
+  (`application-dev.yml` adds that Flyway location). The next schema migration is V13; never reuse V5. A dev seed that depends on schema
   migration `V<n>` is named `V<n>_1__...` in `db/seed` (a second one `V<n>_2__...`, DESIGN.md §6.3). The seed sets a lock date on Second Company
   only; never lock Demo Company in the seed, because the end-to-end tests post there with past dates.
 - DB triggers (V4) raise these SQLSTATEs, for mapping in the service/error layer: unbalanced or < 2 lines → `23514`
@@ -164,6 +164,16 @@ Docker must be running for the tests (Testcontainers) and for Compose.
     `codeForNewAccount()`); the default context has Google **off**, `GoogleSignInApiTests` turns it on with properties
     (its own context). `HttpGoogleIdentityClientTests` runs the real client against a JDK `HttpServer` stub with its
     own RSA key. Front-end tests stub `googleRedirect.go`. A real Google sign-in can't run in CI or e2e.
+- **Usage statistics (Phase 11, V12, DESIGN.md §6.8).**
+  - `app_user.last_login_at` is written only by `AppUserRepository.recordLogin`, called from `AuthService.loggedIn`,
+    which every login path ends in (the entity maps it read-only). A new login path must go through `loggedIn`.
+    `login`/`loginWithGoogle` are read-write `@Transactional` for that.
+  - System-admin code has no business in scope, so RLS hides all journal rows from it. Cross-business counts go only
+    through the `SECURITY DEFINER` function `business_activity(since)` (counts and a timestamp per business). Never
+    widen RLS or add another definer function that returns row data.
+  - `usage.UsageRepository` maps each `?sort=` property to fixed SQL (`SORT_COLUMNS`); never splice the request's
+    property into SQL. "Never" (null) counts as the oldest in both last-login and last-posted sorts. User counts leave
+    out system admins. The 30-day window comes from the injected `Clock`.
 - Tests never send real email: `TestcontainersConfiguration` registers `auth.RecordingMailer` as the primary
   `Mailer`. Find a test's mail with `mailer.lastTo(email)` and its link with `RecordingMailer.tokenIn(mail)`. A test
   that needs startup properties (like `BootstrapAdminTests`) gets its own context and therefore its own database.
@@ -258,3 +268,5 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   (2026-12-14) with a Google client in "Testing" mode
 - [x] Phase 8: deploy to AWS (DESIGN.md §10 as built: one EC2 instance, Compose + Caddy, Terraform, SES sandbox,
   deploys from CI over OIDC + SSM). Live since 2026-12-18
+- [x] Phase 11: usage statistics for system admins (DESIGN.md v1.4: §6.8, §7.6). Last login per user, business
+  activity, Usage tab under `/admin`

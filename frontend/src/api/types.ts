@@ -316,4 +316,30 @@ export interface UserSummary {
   systemAdmin: boolean
   businessCount: number
   googleConnected: boolean
+  /** Null if the user has never logged in (v1.4). */
+  lastLoginAt: Instant | null
+}
+
+// ---- Usage (§7.6, v1.4). User counts leave out system admins.
+
+export interface UsageSummary {
+  activeUsers: number
+  usersLoggedInLast7Days: number
+  usersLoggedInLast30Days: number
+  invitedUsers: number
+  activeBusinesses: number
+  businessesPostedLast30Days: number
+  entriesPostedLast30Days: number
+}
+
+/** Counts and a timestamp only, never accounting data. Entries count by when they were posted. */
+export interface BusinessActivity {
+  id: number
+  name: string
+  status: BusinessStatus
+  memberCount: number
+  entriesLast30Days: number
+  totalEntries: number
+  /** Null if the business never posted. */
+  lastPostedAt: Instant | null
 }
