@@ -57,6 +57,9 @@ Docker must be running for the tests (Testcontainers) and for Compose.
     differs per environment), not just in `docker-compose.yml`.
   - Settings come from SSM parameters `/ledger/*`; never put a secret in the repo, a workflow or a repository
     variable. The deploy job reads repository variables `AWS_DEPLOY_ROLE_ARN`, `LEDGER_INSTANCE_ID`, `LEDGER_URL`.
+  - Google sign-in is off on the live site on purpose (owner's decision, 2026-12-22): no seed login is linked
+    and the nightly reset drops links, so the button would only turn visitors away. Production has no
+    `LEDGER_GOOGLE_*` settings; the README says so.
   - The live site is the `dev` seed and is wiped daily (`ledger-reset.timer`). Never remove the `caddy-data`
     volume (certificate rate limits). Terraform ignores AMI updates so the instance (and its data) isn't replaced.
   - Domain `wentzware.com` is registered at Cloudflare, and its DNS records are added there by hand (no Terraform

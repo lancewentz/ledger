@@ -19,7 +19,8 @@ isolated from the others.
 
 **Live demo:** https://ledger.wentzware.com. Sign in as `demo@ledger.local` / `demo1234` (or the
 other seed logins in [`DESIGN.md`](DESIGN.md) §6.3). The demo database resets every day at 09:00 UTC, and it can't
-send email to other addresses.
+send email to other addresses. Sign in with Google is turned off there; to try it, run the app locally (see
+[Sign in with Google](#sign-in-with-google-optional)).
 
 `docker compose up` runs the whole thing locally.
 
@@ -194,7 +195,7 @@ it, login tokens stop working whenever the app restarts.
 
 ### Sign in with Google (optional)
 
-Off unless configured. To turn it on locally:
+Off unless configured, and off on the live demo. To turn it on locally:
 
 1. In the [Google Cloud console](https://console.cloud.google.com), create a project. Under **Google Auth Platform**,
    set the app name and support email, choose audience **External**, and while the app is in **Testing** add your
