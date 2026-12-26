@@ -94,6 +94,9 @@ export const accountsApi = {
     request<Account>(`${b(businessId)}/accounts/${id}/deactivate`, { method: 'POST' }),
   activate: (businessId: number, id: number) =>
     request<Account>(`${b(businessId)}/accounts/${id}/activate`, { method: 'POST' }),
+  /** Business admins, only while the business has no accounts (409 `accounts-exist` otherwise). */
+  addStarterChart: (businessId: number) =>
+    request<AccountSummary[]>(`${b(businessId)}/accounts/starter-chart`, { method: 'POST' }),
   ledger: (businessId: number, id: number, from?: IsoDate, to?: IsoDate) =>
     request<AccountLedger>(`${b(businessId)}/accounts/${id}/ledger`, { query: { from, to } }),
 }

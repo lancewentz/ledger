@@ -29,6 +29,9 @@ public interface AccountRepository extends JpaRepository<Account, Long> {
 
 	List<Account> findAllByBusinessIdAndIdIn(Long businessId, Collection<Long> ids);
 
+	/** True when the business has any account, active or not. */
+	boolean existsByBusinessId(Long businessId);
+
 	boolean existsByBusinessIdAndCode(Long businessId, String code);
 
 	boolean existsByBusinessIdAndCodeAndIdNot(Long businessId, String code, Long id);

@@ -1,6 +1,7 @@
 // DESIGN.md §9: a system admin onboards a business → the invitation link (read from Mailpit) → activate → the new
-// business admin works in that business and can sign in again with the new password. The system admin then sees that
-// login and the (still empty) business on the Users and Usage tabs (v1.4).
+// business admin works in that business, which starts with the standard accounts (v1.5), and can sign in again with
+// the new password. The system admin then sees that login and the business (no entries yet) on the Users and Usage
+// tabs (v1.4).
 
 import { expect, test } from '@playwright/test'
 
@@ -21,6 +22,7 @@ test('an onboarded business admin activates by email and signs in to the new bus
     await dialog.getByLabel('Business name').fill(businessName)
     await dialog.getByLabel('Admin email').fill(admin.email)
     await dialog.getByLabel('Admin name').fill(admin.name)
+    await expect(dialog.getByRole('checkbox', { name: /Start with a standard chart of accounts/ })).toBeChecked()
     await dialog.getByRole('button', { name: 'Onboard', exact: true }).click()
     await expect(page).toHaveURL(/\/admin\/businesses\/\d+$/)
     await expect(page.getByRole('heading', { name: businessName })).toBeVisible()
@@ -40,6 +42,14 @@ test('an onboarded business admin activates by email and signs in to the new bus
     // One business, so the app goes straight to it.
     await expect(page).toHaveURL(/\/b\/\d+$/)
     await expect(page.getByRole('banner')).toContainText(businessName)
+  })
+
+  await test.step('the new business starts with the standard accounts', async () => {
+    await page.goto(`${page.url()}/accounts`)
+    await expect(page.getByRole('heading', { name: 'Chart of accounts' })).toBeVisible()
+    for (const name of ['Cash', 'Accounts Receivable', 'Retained Earnings', 'Sales Revenue', 'Wages Expense']) {
+      await expect(page.getByRole('link', { name, exact: true })).toBeVisible()
+    }
   })
 
   await test.step('the link is single use, and says so before showing a form', async () => {

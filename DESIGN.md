@@ -1,11 +1,11 @@
 # Ledger — Double-Entry Accounting System
 
-**Design Document — v1.4**
+**Design Document — v1.5**
 **Author:** Lance
 **Status:** v1.0 implemented through Phase 4. v1.1 (multiple businesses, roles, invitations) approved and implemented
 through Phase 7 (CI and end-to-end tests). v1.2 (fiscal year and year end) implemented as Phase 9, which was built
 before Phase 8. v1.3 (sign in with Google) is Phase 10. Phase 8 (AWS deployment) followed. v1.4 (usage statistics for
-system admins) is Phase 11. Notes marked *as built* record where the implementation differs from the original text.
+system admins) is Phase 11. v1.5 (starter chart of accounts) is Phase 12. Notes marked *as built* record where the implementation differs from the original text.
 
 ### Revision history
 
@@ -16,6 +16,7 @@ system admins) is Phase 11. Notes marked *as built* record where the implementat
 | 1.2 | Fiscal year and year end, replacing stretch goal "period close": a per-business fiscal year-end month, a designated Retained Earnings account, a **computed** year-end close (reports split equity into retained earnings and current-year net income; no closing entries are posted), and a **lock date** that rejects postings into closed periods (R11). New Phase 9 after Phase 8. Changed sections: §1, §5.2, §5.3, §5.4, §5.5 (new), §6.5 (new), §7.3, §7.4, §7.5, §7.7, §8, §9, §10, §11, §12. |
 | 1.3 | Sign in with Google (OpenID Connect, authorization code flow with PKCE, completed by the back end). A Google account is linked to a user on purpose (when accepting an invitation, or from My account with the current password) and matched only by Google's subject id, never by email. Users may sign in with a password, Google, or both. Off unless configured. New Phase 10. Changed sections: §1.2, §3, §5.4, §6.7 (new), §7, §8.1, §9, §10, §12. |
 | 1.4 | Usage statistics for system admins: each user's last login time, and per business the entries posted in the last 30 days, in total, and when last. Counts and timestamps only; a system admin still never sees a business's books. New Phase 11. Changed sections: §6.8 (new), §7.6, §8.1, §9, §10, §12. |
+| 1.5 | Starter chart of accounts: a standard set of 14 accounts that a new business can start with, chosen by the system admin when onboarding (a checkbox, ticked by default) or added later by a business admin while the business has no accounts. No schema change. New Phase 12. Changed sections: §5.6 (new), §7.2, §7.6, §7.7, §8.1, §10, §12. |
 
 ---
 
@@ -323,6 +324,42 @@ the reports split equity at `fyStart(asOf)`:
 - It can move **forward or back**. Moving it back reopens a period. Every change records when and by whom
   (`locked_through_changed_at`, `locked_through_changed_by`); a full history waits for the audit log (§11).
 - It is independent of the fiscal year: it can be any date, such as a month end.
+
+### 5.6 Starter Chart of Accounts *(new in v1.5)*
+
+A new business has no accounts, and nothing can be posted until it has some. The **starter chart** is a standard
+small-business set it can begin with:
+
+| Code | Name | Type | Subtype |
+|---|---|---|---|
+| 1000 | Cash | ASSET | `CASH` |
+| 1100 | Accounts Receivable | ASSET | |
+| 1500 | Equipment | ASSET | |
+| 2000 | Accounts Payable | LIABILITY | |
+| 2100 | Loan Payable | LIABILITY | |
+| 3000 | Owner's Capital | EQUITY | |
+| 3100 | Owner's Draws | EQUITY | `DRAWS` |
+| 3900 | Retained Earnings | EQUITY | |
+| 4000 | Sales Revenue | REVENUE | |
+| 4100 | Service Revenue | REVENUE | |
+| 5000 | Rent Expense | EXPENSE | |
+| 5100 | Utilities Expense | EXPENSE | |
+| 5200 | Supplies Expense | EXPENSE | |
+| 5300 | Wages Expense | EXPENSE | |
+
+- It is the same set as the dev seed (§6.3), with the subtypes set. All accounts are active, top-level and have no
+  description.
+- Adding it also makes 3900 the business's Retained Earnings account (§5.5). The fiscal year-end month stays December.
+- It can be added in two ways:
+  - When a system admin onboards the business, with a checkbox that is ticked by default (§7.6). The business, its
+    first admin's membership and the accounts are created in one transaction: all or nothing.
+  - Later, by a business admin, but **only while the business has no accounts at all**, active or not (§7.2).
+    Otherwise 409 `accounts-exist`, so it never mixes with accounts someone already set up.
+- After that they are ordinary accounts: renamed, re-coded, deactivated or added to like any other (code and type lock
+  once posted to, R-rules unchanged).
+- The list lives in code (`account.StarterChart`), not in a table: there is one standard set, and changing it later
+  affects only businesses that add it afterwards.
+- A system admin still never reads a business's books (§1.2): onboarding creates the accounts but returns none of them.
 
 ---
 
@@ -736,6 +773,7 @@ All paths below are under `/businesses/{businessId}`.
 | PUT | `/accounts/{id}` | Update name, description, parent, subtype. `code` and `type` are locked once the account has postings. Full replace: a missing `subtype` clears it. A subtype that doesn't fit the type → 422 `invalid-subtype` |
 | POST | `/accounts/{id}/deactivate` | Deactivate |
 | POST | `/accounts/{id}/activate` | Reactivate |
+| POST | `/accounts/starter-chart` | *(v1.5)* Business admin only (else 403). Adds the starter chart (§5.6) → 201 with the created accounts, as the list returns them. The business already has any account → 409 `accounts-exist` |
 | GET | `/accounts/{id}/ledger` | General ledger: `?from=&to=` → opening balance, lines with running balance, closing balance. Missing `from` means from the beginning, missing `to` means today (returned in `to`) |
 
 There is no DELETE (R7).
@@ -823,7 +861,7 @@ amounts, accounts or entry descriptions. *(v1.4)* The usage endpoints return cou
 | Method | Path | Description |
 |---|---|---|
 | GET | `/admin/businesses` | List: `[{id, name, status, memberCount, createdAt}]`. Filters: `status`, `q` |
-| POST | `/admin/businesses` | Onboard `{name, admin: {email, displayName}}` → 201. Creates the business and its first business admin membership (invited or existing user, as in §7.5) |
+| POST | `/admin/businesses` | Onboard `{name, admin: {email, displayName}, starterChart}` → 201. Creates the business and its first business admin membership (invited or existing user, as in §7.5). *(v1.5)* `starterChart: true` also adds the starter chart (§5.6) in the same transaction; missing or `false` adds nothing, so existing clients are unchanged |
 | GET | `/admin/businesses/{id}` | One business |
 | PUT | `/admin/businesses/{id}` | `{name}` |
 | POST | `/admin/businesses/{id}/suspend` | Suspend (A2) |
@@ -848,7 +886,7 @@ amounts, accounts or entry descriptions. *(v1.4)* The usage endpoints return cou
 | 401 | Missing, invalid or expired token; token issued before a password change; user deactivated; *(v1.3)* `google-not-linked`, `google-sign-in-failed` |
 | 403 | Authenticated but not allowed: business suspended (A2), user calling a business-admin endpoint, non-system-admin calling `/admin` |
 | 404 | Resource not found, **or** a business the caller is not an active member of (A1). A system admin calling a business data endpoint also gets 404. *(v1.3)* `google-disabled` |
-| 409 | Conflict: duplicate account code, entry already reversed, already a member, last business admin (A4), last system admin (A5), *(v1.3)* `google-already-linked` (A9) |
+| 409 | Conflict: duplicate account code, entry already reversed, already a member, last business admin (A4), last system admin (A5), *(v1.3)* `google-already-linked` (A9), *(v1.5)* `accounts-exist` |
 | 422 | Business-rule violation (R1–R6, R10, R11 `period-locked`, R12 `date-too-far-ahead` with `latestDate`), invalid or expired email token, invalid year-end settings (`retained-earnings-not-equity`, `lock-date-in-future`), `invalid-subtype`, *(v1.3)* `no-password`, `last-sign-in-method` |
 
 ---
@@ -866,7 +904,7 @@ amounts, accounts or entry descriptions. *(v1.4)* The usage endpoints return cou
 | `/auth/google/callback` | *(v1.3)* Where Google sends the browser back. Finishes a sign-in, an activation, or a connect (which asks for the current password here, so it never has to survive the redirect) |
 | `/` | After login: business picker. With one business, go straight to it; system admins go to `/admin` |
 | `/b/:businessId` | Dashboard: cash balance, month-to-date revenue/expense, 10 most recent entries |
-| `/b/:businessId/accounts` | Chart of accounts table grouped by type; create/edit dialog; activate/deactivate |
+| `/b/:businessId/accounts` | Chart of accounts table grouped by type; create/edit dialog; activate/deactivate. *(v1.5)* With no accounts: a business admin sees "Add standard accounts" (the §5.6 list, confirmed in a dialog) next to "New account"; a user sees that a business admin can set them up |
 | `/b/:businessId/accounts/:id` | Account ledger with date range and running balance |
 | `/b/:businessId/journal` | Journal entry list with filters |
 | `/b/:businessId/journal/new` | Journal entry form |
@@ -876,7 +914,7 @@ amounts, accounts or entry descriptions. *(v1.4)* The usage endpoints return cou
 | `/b/:businessId/reports/income-statement` | Income statement with date range (v1.2: defaults to the fiscal year to date) |
 | `/b/:businessId/members` | Member list; invite, change role, deactivate, resend (actions shown to business admins only) |
 | `/b/:businessId/settings` | *(v1.2)* Fiscal year-end month, Retained Earnings account (EQUITY accounts only), lock date with a "Lock through end of last fiscal year" shortcut and who last changed it. Editable by business admins, read-only for users. Warns that changing the month or account re-splits equity on all reports |
-| `/admin/businesses`, `/admin/businesses/:id` | Business list, onboarding form, suspend/reactivate, members, add admin |
+| `/admin/businesses`, `/admin/businesses/:id` | Business list, onboarding form, suspend/reactivate, members, add admin. *(v1.5)* The onboarding form has "Start with a standard chart of accounts", ticked by default |
 | `/admin/users` | User list, deactivate/reactivate, invite system admin. *(v1.4)* Last login column ("Never" if none) and a sort by last login |
 | `/admin/usage` | *(v1.4)* Usage: tiles for users logged in (7 and 30 days, out of active users), pending invitations (links to the invited users), businesses that posted and entries posted in the last 30 days; then a business activity table with search, status filter and sort |
 | `/account` | Own display name and password. *(v1.3)* Sign-in methods: connect or disconnect Google |
@@ -1195,6 +1233,31 @@ Complete in order. Each phase ends with passing tests and a commit.
     on the Users and Usage tabs.
   - Coverage stays at 80% or more in `auth` and `usage`.
 
+### Phase 12 — Starter Chart of Accounts *(v1.5)*
+- **Schema:** none. The accounts are ordinary `account` rows.
+- **Back end:**
+  - `account`: `StarterChart` (the §5.6 list) and a service method that adds it to the business in scope and sets its
+    Retained Earnings account, after checking the business has no accounts (409 `accounts-exist`). The check takes
+    the business row lock first, so two requests at once can't both add the chart.
+  - `AccountController`: `POST .../accounts/starter-chart` (§7.2), business admin only.
+  - `business`: `BusinessService.create` takes `starterChart` (§7.6). Row-level security only lets a transaction
+    insert accounts for the business it was started with, and onboarding starts with none. So after inserting the
+    business, `create` puts the new business in scope for the rest of its own transaction (the same `set_config` call
+    `BusinessScopedTransactionManager` makes, on the same connection), then adds the chart. One transaction: if the
+    chart fails, no business is created.
+- **Front end:** the onboarding checkbox and the empty accounts page (§8.1); `api/types.ts` and `endpoints.ts` gain
+  the field and the endpoint.
+- **Done when:**
+  - Integration tests: onboarding with and without `starterChart` (and with it missing); the 14 accounts, their
+    subtypes and the Retained Earnings setting; the endpoint for a business admin (201), a user (403), a business that
+    has any account, including an inactive one (409), and another business's id (404); the accounts belong only to
+    their own business (raw SQL as `ledger_app` with another business in scope sees none of them); a failure while
+    adding the chart during onboarding leaves no business behind; two concurrent requests add the chart once.
+  - Front-end tests: the checkbox is ticked by default and its value is sent; the empty accounts page shows the button
+    to business admins only, and the list appears after confirming.
+  - The end-to-end onboarding test checks that the new business starts with the starter chart.
+  - Coverage stays at 80% or more in `business`.
+
 ---
 
 ## 11. Stretch Goals (after v1)
@@ -1235,4 +1298,5 @@ Pick one or two. Each adds a résumé-relevant skill.
 | Google sign-in by code flow + PKCE, finished on the back end *(v1.3)* | No third-party script runs on the origin that holds the session token; the client secret stays on the server; `state`, `nonce` and PKCE stop login CSRF and code or token replay |
 | Google accounts linked on purpose, matched by `sub`, never by email *(v1.3)* | A Google account can stay "verified" for an address its owner has lost; linking by invitation link or current password ties it to someone who proved control of the Ledger account |
 | Usage counted through one `SECURITY DEFINER` function, not by relaxing row-level security *(v1.4)* | RLS stays the rule for every query the application writes; the one exception is a reviewed function that can only return counts and a timestamp per business |
+| Starter chart offered, never imposed, and only on an empty chart *(v1.5)* | Most small businesses want the same dozen accounts to begin with; adding them only while the business has none means it never merges with or duplicates accounts someone already set up |
 | Lock date checked inside the entry-numbering trigger *(v1.2)* | The business row lock that serializes numbering also serializes posting against lock changes, so no posting slips into a period locked by an earlier commit |

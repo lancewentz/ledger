@@ -145,6 +145,7 @@ const onboardSchema = z.object({
   name: z.string().trim().min(1, 'Enter the business name.').max(100, 'At most 100 characters.'),
   adminEmail: z.email('Enter a valid email address.').max(254, 'At most 254 characters.'),
   adminName: z.string().trim().min(1, "Enter the admin's name.").max(100, 'At most 100 characters.'),
+  starterChart: z.boolean(),
 })
 type OnboardValues = z.infer<typeof onboardSchema>
 
@@ -153,11 +154,15 @@ function OnboardForm({ onDone }: { onDone: () => void }) {
   const queryClient = useQueryClient()
   const { register, handleSubmit, formState, setError } = useForm<OnboardValues>({
     resolver: zodResolver(onboardSchema),
-    defaultValues: { name: '', adminEmail: '', adminName: '' },
+    defaultValues: { name: '', adminEmail: '', adminName: '', starterChart: true },
   })
   const onboard = useMutation({
     mutationFn: (v: OnboardValues) =>
-      adminApi.onboard({ name: v.name.trim(), admin: { email: v.adminEmail.trim(), displayName: v.adminName.trim() } }),
+      adminApi.onboard({
+        name: v.name.trim(),
+        admin: { email: v.adminEmail.trim(), displayName: v.adminName.trim() },
+        starterChart: v.starterChart,
+      }),
     onSuccess: async (b) => {
       await queryClient.invalidateQueries({ queryKey: ['admin'] })
       onDone()
@@ -185,6 +190,16 @@ function OnboardForm({ onDone }: { onDone: () => void }) {
       <TextField label="Business name" autoFocus error={formState.errors.name?.message} {...register('name')} />
       <TextField label="Admin email" type="email" error={formState.errors.adminEmail?.message} {...register('adminEmail')} />
       <TextField label="Admin name" error={formState.errors.adminName?.message} {...register('adminName')} />
+      <label className="flex items-start gap-2 text-sm text-slate-700">
+        <input type="checkbox" className="mt-0.5" {...register('starterChart')} />
+        <span>
+          Start with a standard chart of accounts
+          <span className="block text-xs text-slate-500">
+            14 common accounts such as Cash, Accounts Receivable, Sales Revenue and Rent Expense. The business can change
+            them later.
+          </span>
+        </span>
+      </label>
       <div className="flex justify-end gap-2">
         <Button onClick={onDone}>Cancel</Button>
         <Button type="submit" variant="primary" busy={onboard.isPending}>

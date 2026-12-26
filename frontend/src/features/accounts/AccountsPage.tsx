@@ -10,6 +10,7 @@ import {
   Badge,
   Button,
   Card,
+  Dialog,
   Empty,
   Input,
   Loading,
@@ -109,9 +110,11 @@ export function AccountsPage() {
         <Loading />
       ) : accounts.isError ? (
         <ErrorNotice error={accounts.error} />
+      ) : accounts.data.length === 0 ? (
+        <NoAccountsYet businessId={business.id} isAdmin={business.isAdmin} />
       ) : groups.length === 0 ? (
         <Card>
-          <Empty>{accounts.data.length === 0 ? 'No accounts yet. Create the first one.' : 'No accounts match.'}</Empty>
+          <Empty>No accounts match.</Empty>
         </Card>
       ) : (
         <div className="space-y-5">
@@ -188,5 +191,72 @@ export function AccountsPage() {
         onClose={() => setDialog({ open: false })}
       />
     </div>
+  )
+}
+
+/**
+ * The starter chart (DESIGN.md §5.6) by type, for the confirmation. Mirrors the back end's `account.StarterChart`;
+ * keep the two in step.
+ */
+const STARTER_CHART: ReadonlyArray<[AccountType, string]> = [
+  ['ASSET', 'Cash, Accounts Receivable, Equipment'],
+  ['LIABILITY', 'Accounts Payable, Loan Payable'],
+  ['EQUITY', "Owner's Capital, Owner's Draws, Retained Earnings"],
+  ['REVENUE', 'Sales Revenue, Service Revenue'],
+  ['EXPENSE', 'Rent, Utilities, Supplies and Wages Expense'],
+]
+
+/** A business with no accounts at all: business admins can start from the standard set (§7.2). */
+function NoAccountsYet({ businessId, isAdmin }: { businessId: number; isAdmin: boolean }) {
+  const queryClient = useQueryClient()
+  const [confirming, setConfirming] = useState(false)
+  const add = useMutation({
+    mutationFn: () => accountsApi.addStarterChart(businessId),
+    // The whole business: accounts, the trial balance and the Retained Earnings setting all change.
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: businessKey(businessId) })
+      setConfirming(false)
+    },
+  })
+  return (
+    <Card>
+      <div className="space-y-3 px-4 py-6 text-center text-sm text-slate-600">
+        <p>This business has no accounts yet.</p>
+        {isAdmin ? (
+          <>
+            <p>Start with a standard set of common accounts, or create your own with New account.</p>
+            <Button variant="primary" onClick={() => setConfirming(true)}>
+              Add standard accounts
+            </Button>
+          </>
+        ) : (
+          <p>A business admin can set up the chart of accounts.</p>
+        )}
+      </div>
+      <Dialog open={confirming} onClose={() => setConfirming(false)} title="Add standard accounts">
+        <div className="space-y-4 text-sm text-slate-700">
+          <p>These 14 accounts will be added:</p>
+          <dl className="space-y-1">
+            {STARTER_CHART.map(([type, names]) => (
+              <div key={type} className="flex gap-2">
+                <dt className="w-24 shrink-0 font-medium">{accountTypeLabel[type]}</dt>
+                <dd>{names}</dd>
+              </div>
+            ))}
+          </dl>
+          <p>
+            Cash counts as cash on the dashboard, Owner's Draws closes at year end, and Retained Earnings becomes the
+            year-end account in Settings. You can rename, deactivate or add accounts afterwards.
+          </p>
+          <ErrorNotice error={add.error} />
+          <div className="flex justify-end gap-2">
+            <Button onClick={() => setConfirming(false)}>Cancel</Button>
+            <Button variant="primary" busy={add.isPending} onClick={() => add.mutate()}>
+              Add accounts
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+    </Card>
   )
 }

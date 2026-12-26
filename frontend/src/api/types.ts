@@ -306,6 +306,8 @@ export interface Business {
 export interface BusinessCreateRequest {
   name: string
   admin: AdminInviteRequest
+  /** Also add the starter chart of accounts (DESIGN.md §5.6). Missing means false. */
+  starterChart?: boolean
 }
 
 export interface UserSummary {

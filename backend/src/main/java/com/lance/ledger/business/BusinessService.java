@@ -6,9 +6,11 @@ import java.util.stream.Collectors;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.lance.ledger.account.StarterChartService;
 import com.lance.ledger.common.NotFoundException;
 import com.lance.ledger.common.Search;
 
@@ -20,11 +22,16 @@ public class BusinessService {
 	private final BusinessRepository businesses;
 	private final MembershipRepository memberships;
 	private final MemberService members;
+	private final StarterChartService starterChart;
+	private final JdbcTemplate jdbc;
 
-	public BusinessService(BusinessRepository businesses, MembershipRepository memberships, MemberService members) {
+	public BusinessService(BusinessRepository businesses, MembershipRepository memberships, MemberService members,
+			StarterChartService starterChart, JdbcTemplate jdbc) {
 		this.businesses = businesses;
 		this.memberships = memberships;
 		this.members = members;
+		this.starterChart = starterChart;
+		this.jdbc = jdbc;
 	}
 
 	public Page<BusinessResponse> list(BusinessStatus status, String q, Pageable pageable) {
@@ -37,13 +44,29 @@ public class BusinessService {
 		return toResponse(find(id));
 	}
 
-	/** Creates the business and its first business admin in one transaction, so A4 holds at commit. */
+	/**
+	 * Creates the business, its first business admin and, if asked, the starter chart of accounts (DESIGN.md §5.6) in
+	 * one transaction: A4 holds at commit, and a failure leaves no business behind.
+	 */
 	@Transactional
 	public BusinessResponse create(BusinessCreateRequest request) {
 		var business = businesses.saveAndFlush(new Business(request.name().strip()));
 		members.invite(business.getId(), request.admin().email(), request.admin().displayName(),
 				MembershipRole.BUSINESS_ADMIN);
+		if (request.wantsStarterChart()) {
+			scopeTransactionTo(business.getId());
+			starterChart.addTo(business.getId());
+		}
 		return toResponse(business);
+	}
+
+	/**
+	 * Puts {@code businessId} in scope for row-level security for the rest of the current transaction, as
+	 * {@link BusinessScopedTransactionManager} does at the start of a business request. Onboarding needs it because its
+	 * transaction starts before the business exists. {@code is_local = true} ends the setting with the transaction.
+	 */
+	private void scopeTransactionTo(long businessId) {
+		jdbc.queryForObject("SELECT set_config('app.business_id', ?, true)", String.class, Long.toString(businessId));
 	}
 
 	@Transactional

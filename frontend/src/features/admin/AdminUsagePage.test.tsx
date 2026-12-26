@@ -55,7 +55,8 @@ describe('AdminUsagePage', () => {
     expect(within(tabs).getByRole('link', { name: 'Usage' })).toHaveAttribute('aria-current', 'page')
 
     expect(await screen.findByText('Users logged in, 7 days')).toBeInTheDocument()
-    expect(screen.getByText('12')).toBeInTheDocument()
+    // The tiles show their labels while the summary loads ("…"), so wait for the number itself.
+    expect(await screen.findByText('12')).toBeInTheDocument()
     expect(screen.getAllByText('of 1,234 active users')).toHaveLength(2)
     expect(screen.getByText('of 9 active businesses')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Invitations pending/ })).toHaveAttribute('href', '/admin/users?status=INVITED')

@@ -192,6 +192,13 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   show a trigger holds even for the owner, use `TestBusinesses.asOwner(jdbcConnectionDetails, ...)`. Code outside a
   request can use `BusinessContext.callAs(id, ...)`.
 - Integration tests `@Import(TestcontainersConfiguration.class)` to get a real PostgreSQL.
+- **Starter chart (Phase 12, DESIGN.md §5.6).** The list is `account.StarterChart` (the dev seed's 14 accounts with
+  subtypes); the front end's confirmation (`AccountsPage.tsx` `STARTER_CHART`) mirrors it, so keep the two in step.
+  `StarterChartService.addTo` locks the business row, refuses any business that has an account (409
+  `accounts-exist`, inactive ones count), inserts the accounts and sets the Retained Earnings account. Onboarding
+  (`BusinessService.create`, `starterChart: true`) runs it in the same transaction after `scopeTransactionTo` sets
+  `app.business_id` itself, because that transaction began with no business in scope; any other new path that writes
+  accounting rows for a business created in the same transaction must do the same.
 - Money: `BigDecimal` / JSON strings. Never float/double/JS number. **Deviation from DESIGN.md §6.1:**
   `journal_line.debit`/`credit` are plain `NUMERIC` with `CHECK (scale(x) = 2 AND x >= 0 AND x < 1e17)`, not
   `NUMERIC(19,2)`, because a typed column silently rounds `10.005` before any CHECK sees it. More than 2 decimals is
@@ -273,3 +280,5 @@ Docker must be running for the tests (Testcontainers) and for Compose.
   deploys from CI over OIDC + SSM). Live since 2026-12-18
 - [x] Phase 11: usage statistics for system admins (DESIGN.md v1.4: §6.8, §7.6). Last login per user, business
   activity, Usage tab under `/admin`
+- [x] Phase 12: starter chart of accounts (DESIGN.md v1.5: §5.6, §7.2, §7.6). Onboarding checkbox + "Add standard
+  accounts" on an empty accounts page

@@ -253,6 +253,8 @@ The project is being built in phases (details in [`DESIGN.md`](DESIGN.md) §10).
 - [x] Phase 8: deploy to AWS (EC2 + Docker Compose + Caddy, Terraform, SES, continuous deployment from CI)
 - [x] Phase 11: usage statistics for system admins: each user's last login, and how much each business posts (counts
   only, through one reviewed `SECURITY DEFINER` function, so row-level security stays intact)
+- [x] Phase 12: starter chart of accounts. A new business can start with 14 standard accounts: a checkbox when a
+  system admin onboards it, or "Add standard accounts" on its empty accounts page
 
 Possible next steps after that: bank CSV import and reconciliation, an audit event log, report export.
 
